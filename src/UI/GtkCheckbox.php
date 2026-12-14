@@ -1,46 +1,27 @@
 <?php
 
-namespace Jovian\Toolkits\GTK\UI;
+namespace Jovian\UIToolkits\GTK\UI;
 
-use WeakReference;
-use GtkCheckButton;
 use Surface\Toolkits\UI\TKCheckbox;
-use Jovian\Toolkits\GTK\UI\Concerns\GtkNative;
 
-/**
- * A GtkCheckButton. Its toggled signal tells topside the new state; GTK also emits it for
- * setActive() from code, which topside recognises as the state it already holds.
- */
-class GtkCheckbox extends TKCheckbox
+class GTKCheckbox extends TKCheckbox
 {
-    use GtkNative;
+    protected \GtkCheckButton $widget;
+
+    public function native(): \GtkCheckButton { return $this->widget; }
 
     protected function bootstrapNative(): void
     {
-        $box = GtkCheckButton::newWithLabel($this->label());
-        $box->setActive($this->isChecked());
-        $this->adoptNative($box);
-
-        $self = WeakReference::create($this);
-        $this->connect($box, 'toggled', static function () use ($self): void {
-            $box = $self->get();
-            $box?->toggled($box->boxNative()->getActive());
+        $this->widget = \GtkCheckButton::newWithLabel($this->label);
+        $this->widget->setActive($this->checked);
+        g_signal_connect($this->widget, 'toggled', function (): void {
+            $this->toggled($this->widget->getActive());
         });
     }
 
-    protected function applyLabel(string $label): void
-    {
-        $this->boxNative()->setLabel($label);
-    }
-
-    protected function applyChecked(bool $checked): void
-    {
-        $this->boxNative()->setActive($checked);
-    }
-
-    private function boxNative(): GtkCheckButton
-    {
-        /** @var GtkCheckButton */
-        return $this->native();
-    }
+    protected function applyLabel(string $label): void { $this->widget->setLabel($label); }
+    protected function applyChecked(bool $checked): void { $this->widget->setActive($checked); }
+    protected function applyVisible(bool $visible): void { $this->widget->setVisible($visible); }
+    protected function applyEnabled(bool $enabled): void { $this->widget->setSensitive($enabled); }
+    protected function destroyNative(): void { $this->widget->hide(); }
 }

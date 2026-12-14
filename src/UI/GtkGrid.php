@@ -1,80 +1,55 @@
 <?php
 
-namespace Jovian\Toolkits\GTK\UI;
+namespace Jovian\UIToolkits\GTK\UI;
 
-use GtkGrid as NativeGrid;
 use Surface\Toolkits\UI\TKGrid;
 use Surface\Toolkits\UI\TKPrimitive;
-use Surface\Contracts\Toolkits\UI\Insets;
-use Surface\Contracts\Toolkits\UI\Placement;
-use Jovian\Toolkits\GTK\UI\Concerns\GtkNative;
 
-/**
- * A GtkGrid; padding is CSS padding, each side its own, inside its background.
- */
-class GtkGrid extends TKGrid
+class GTKGrid extends TKGrid
 {
-    use GtkNative;
+    protected \GtkGrid $widget;
 
-    /** @var array<string, Placement> where each child's native is, by its uuid */
-    private array $attached = [];
+    public function native(): \GtkGrid { return $this->widget; }
 
     protected function bootstrapNative(): void
     {
-        $this->adoptNative(NativeGrid::new());
-        $this->applySpacing($this->spacing());
-        $this->applyPadding($this->padding());
-    }
-
-    protected function applyPadding(Insets $padding): void
-    {
-        $this->declare('padding', $padding->isZero() ? null : self::cssSides($padding));
-    }
-
-    protected function attachNative(TKPrimitive $child): void
-    {
-        $this->put($child);
-    }
-
-    protected function detachNative(TKPrimitive $child): void
-    {
-        unset($this->attached[$child->uuid()]);
-        $this->gridNative()->remove($child->native());
-    }
-
-    /** Only those that moved, so that the focus stays with the others. */
-    protected function applyCells(): void
-    {
-        $moved = [];
-        foreach ($this->children() as $child) {
-            if ($this->cellOf($child) != ($this->attached[$child->uuid()] ?? null)) {
-                $moved[] = $child;
-            }
-        }
-        foreach ($moved as $child) {
-            $this->gridNative()->remove($child->native());
-        }
-        foreach ($moved as $child) {
-            $this->put($child);
-        }
+        $this->widget = \GtkGrid::new();
+        $this->applySpacing($this->spacing);
     }
 
     protected function applySpacing(int $spacing): void
     {
-        $this->gridNative()->setRowSpacing($spacing);
-        $this->gridNative()->setColumnSpacing($spacing);
+        $this->widget->setRowSpacing($spacing);
+        $this->widget->setColumnSpacing($spacing);
     }
 
-    private function put(TKPrimitive $child): void
+    protected function applyVisible(bool $visible): void { $this->widget->setVisible($visible); }
+    protected function applyEnabled(bool $enabled): void { $this->widget->setSensitive($enabled); }
+
+    protected function attachChildNative(TKPrimitive $child): void
     {
-        $cell = $this->cellOf($child);
-        $this->gridNative()->attach($child->native(), $cell->column, $cell->row, $cell->columnSpan, $cell->rowSpan);
-        $this->attached[$child->uuid()] = $cell;
+        $native = $child->native();
+        if ($native instanceof \GtkWidget) {
+            $index = count($this->children) - 1;
+            $col = $index % $this->columns;
+            $row = intdiv($index, $this->columns);
+            $this->widget->attach($native, $col, $row, 1, 1);
+        }
     }
 
-    private function gridNative(): NativeGrid
+    protected function detachChildNative(TKPrimitive $child): void
     {
-        /** @var NativeGrid */
-        return $this->native();
+        $native = $child->native();
+        if ($native instanceof \GtkWidget) {
+            $this->widget->remove($native);
+        }
     }
+
+    protected function reorderChildNative(TKPrimitive $child, int $index): void
+    {
+        $this->detachChildNative($child);
+        $this->attachChildNative($child);
+    }
+
+    protected function destroyNative(): void { $this->widget->hide(); }
 }

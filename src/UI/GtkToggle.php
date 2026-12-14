@@ -1,41 +1,28 @@
 <?php
 
-namespace Jovian\Toolkits\GTK\UI;
+namespace Jovian\UIToolkits\GTK\UI;
 
-use GtkSwitch;
-use WeakReference;
 use Surface\Toolkits\UI\TKToggle;
-use Jovian\Toolkits\GTK\UI\Concerns\GtkNative;
 
-/**
- * A GtkSwitch. notify::active tells topside the new state; GTK also emits it for
- * setActive() from code, which topside recognises as the state it already holds.
- */
-class GtkToggle extends TKToggle
+class GTKToggle extends TKToggle
 {
-    use GtkNative;
+    protected \GtkSwitch $widget;
+
+    public function native(): \GtkSwitch { return $this->widget; }
 
     protected function bootstrapNative(): void
     {
-        $switch = GtkSwitch::new();
-        $switch->setActive($this->isOn());
-        $this->adoptNative($switch);
+        $this->widget = \GtkSwitch::new();
+        $this->widget->setActive($this->on);
+        g_signal_connect($this->widget, 'state-set', function (mixed $_w, bool $state): bool {
+            $this->toggled($state);
 
-        $self = WeakReference::create($this);
-        $this->connect($switch, 'notify::active', static function () use ($self): void {
-            $switch = $self->get();
-            $switch?->toggled($switch->switchNative()->getActive());
+            return false;
         });
     }
 
-    protected function applyOn(bool $on): void
-    {
-        $this->switchNative()->setActive($on);
-    }
-
-    private function switchNative(): GtkSwitch
-    {
-        /** @var GtkSwitch */
-        return $this->native();
-    }
+    protected function applyOn(bool $on): void { $this->widget->setActive($on); }
+    protected function applyVisible(bool $visible): void { $this->widget->setVisible($visible); }
+    protected function applyEnabled(bool $enabled): void { $this->widget->setSensitive($enabled); }
+    protected function destroyNative(): void { $this->widget->hide(); }
 }

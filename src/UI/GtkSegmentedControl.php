@@ -1,87 +1,59 @@
 <?php
 
-namespace Jovian\Toolkits\GTK\UI;
+namespace Jovian\UIToolkits\GTK\UI;
 
-use GtkBox;
-use WeakReference;
-use GtkOrientation;
-use GtkToggleButton as NativeToggleButton;
 use Surface\Toolkits\UI\TKSegmentedControl;
-use Jovian\Toolkits\GTK\UI\Concerns\GtkNative;
 
-/**
- * Linked GtkToggleButtons in one group: GTK has no segmented control.
- */
-class GtkSegmentedControl extends TKSegmentedControl
+class GTKSegmentedControl extends TKSegmentedControl
 {
-    use GtkNative {
-        releaseNative as private releaseWidget;
-    }
+    protected \GtkBox $widget;
 
-    /** @var list<array{NativeToggleButton, int}> each button and its handler */
-    private array $buttons = [];
+    /** @var list<\GtkToggleButton> */
+    protected array $buttons = [];
+
+    public function native(): \GtkBox { return $this->widget; }
 
     protected function bootstrapNative(): void
     {
-        $box = GtkBox::new(GtkOrientation::HORIZONTAL, 0);
-        $box->addCssClass('linked');
-        $this->adoptNative($box);
-        $this->write(fn () => $this->applySegments($this->segments(), $this->selected()));
+        $this->widget = \GtkBox::new(\GtkOrientation::HORIZONTAL, 0);
+        $this->widget->addCssClass('linked');
+        $this->applySegments($this->segments);
     }
 
-    protected function applySegments(array $segments, int $selected): void
+    protected function applySegments(array $segments): void
     {
-        $this->dropButtons();
+        foreach ($this->buttons as $btn) {
+            $this->widget->remove($btn);
+        }
+        $this->buttons = [];
 
-        $self = WeakReference::create($this);
+        $first = null;
         foreach ($segments as $index => $label) {
-            $button = NativeToggleButton::newWithLabel($label);
-            if ($this->buttons !== []) {
-                $button->setGroup($this->buttons[0][0]);
+            $btn = \GtkToggleButton::newWithLabel($label);
+            if (!is_null($first)) {
+                $btn->setGroup($first);
+            } else {
+                $first = $btn;
             }
-            $handler = g_signal_connect($button, 'toggled', static function () use ($self, $index): void {
-                $control = $self->get();
-                if (isset($control?->buttons[$index]) && $control->buttons[$index][0]->getActive()) {
-                    $control->chosen($index);
+            $btn->setActive($index === $this->selected);
+            g_signal_connect($btn, 'toggled', function () use ($btn, $index): void {
+                if ($btn->getActive()) {
+                    $this->changed($index);
                 }
             });
-            $this->boxNative()->append($button);
-            $this->buttons[] = [$button, $handler];
+            $this->buttons[] = $btn;
+            $this->widget->append($btn);
         }
-
-        if ($selected >= 0) {
-            $this->applySelected($selected);
-        }
-    }
-
-    protected function applySegment(int $index, string $label): void
-    {
-        $this->buttons[$index][0]->setLabel($label);
     }
 
     protected function applySelected(int $index): void
     {
-        $this->buttons[$index][0]->setActive(true);
-    }
-
-    protected function releaseNative(): void
-    {
-        $this->dropButtons();
-        $this->releaseWidget();
-    }
-
-    private function dropButtons(): void
-    {
-        foreach ($this->buttons as [$button, $handler]) {
-            g_signal_handler_disconnect($button, $handler);
-            $this->boxNative()->remove($button);
+        if (isset($this->buttons[$index])) {
+            $this->buttons[$index]->setActive(true);
         }
-        $this->buttons = [];
     }
 
-    private function boxNative(): GtkBox
-    {
-        /** @var GtkBox */
-        return $this->native();
-    }
+    protected function applyVisible(bool $visible): void { $this->widget->setVisible($visible); }
+    protected function applyEnabled(bool $enabled): void { $this->widget->setSensitive($enabled); }
+    protected function destroyNative(): void { $this->widget->hide(); }
 }

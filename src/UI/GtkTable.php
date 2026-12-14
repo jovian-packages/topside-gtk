@@ -1,129 +1,97 @@
 <?php
 
-namespace Jovian\Toolkits\GTK\UI;
+namespace Jovian\UIToolkits\GTK\UI;
 
-use GObject;
-use GtkLabel;
-use GtkListItem;
 use GtkColumnView;
-use GtkStringList;
-use GtkStringObject;
-use WeakReference;
-use GtkScrolledWindow;
-use GtkSingleSelection;
 use GtkColumnViewColumn;
+use GtkLabel;
 use GtkSignalListItemFactory;
+use GtkSingleSelection;
+use GtkStringList;
 use Surface\Toolkits\UI\TKTable;
-use Jovian\Toolkits\GTK\UI\Concerns\GtkNative;
+use Surface\Contracts\Toolkits\UI\TableColumn;
 
-/**
- * A GtkColumnView in a scrolled window, over a list of row numbers. Rows unchanged from the
- * start stay; from the first that changed they are replaced in one splice, so an appended row
- * costs one row.
- */
-class GtkTable extends TKTable
+class GTKTable extends TKTable
 {
-    use GtkNative;
+    protected GtkColumnView $widget;
 
-    private ?GtkColumnView $view = null;
+    protected GtkStringList $model;
 
-    private ?GtkSingleSelection $selection = null;
+    protected GtkSingleSelection $selection;
 
-    private ?GtkStringList $numbers = null;
+    /** @var list<GtkColumnViewColumn> */
+    protected array $nativeColumns = [];
 
-    /** @var list<list<string>> the cells as they are shown */
-    private array $cells = [];
+    public function native(): GtkColumnView { return $this->widget; }
+
+    public function selectionModel(): GtkSingleSelection { return $this->selection; }
 
     protected function bootstrapNative(): void
     {
-        $this->numbers = GtkStringList::new([]);
-        $this->selection = GtkSingleSelection::new($this->numbers);
-        $this->selection->setAutoselect(false);
-        $this->selection->setCanUnselect(true);
-        $this->view = GtkColumnView::new($this->selection);
+        $this->model = GtkStringList::new([]);
+        $this->selection = GtkSingleSelection::new($this->model);
+        $this->widget = GtkColumnView::new($this->selection);
 
-        $scrolled = GtkScrolledWindow::new();
-        $scrolled->setChild($this->view);
-        $this->adoptNative($scrolled);
-        $this->declare('min-width', '160px');
-        $this->declare('min-height', '80px');
-
-        foreach ($this->columns() as $position => $column) {
-            $this->view->appendColumn($this->buildColumn($column->label, $position));
-        }
-        $this->write(fn () => $this->applyRows($this->cellRows()));
-
-        $self = WeakReference::create($this);
-        $this->connect($this->selection, 'notify::selected', static function () use ($self): void {
-            $self->get()?->selectionChanged();
-        });
-    }
-
-    public function hasFocus(): bool
-    {
-        for ($at = $this->native?->getRoot()?->getFocus(); ! is_null($at); $at = $at->getParent()) {
-            if ($at === $this->view) {
-                return true;
-            }
-        }
-
-        return false;
-    }
-
-    protected function nativeFocus(): bool
-    {
-        return $this->view->grabFocus();
-    }
-
-    protected function applyRows(array $cells): void
-    {
-        $kept = 0;
-        while ($kept < count($cells) && $kept < count($this->cells) && $cells[$kept] === $this->cells[$kept]) {
-            $kept++;
-        }
-        $removed = $this->numbers->getNItems() - $kept;
-        $added = $kept < count($cells) ? array_map(strval(...), range($kept, count($cells) - 1)) : [];
-        $this->cells = $cells;
-        if ($removed !== 0 || $added !== []) {
-            $this->numbers->splice($kept, $removed, $added);
-        }
-    }
-
-    protected function applySelectedRow(?int $row): void
-    {
-        $this->selection->setSelected($row ?? GTK_INVALID_LIST_POSITION);
-    }
-
-    private function selectionChanged(): void
-    {
-        if ($this->isRemoved() || $this->isWriting()) {
-            return;
-        }
-        $row = $this->selection->getSelected();
-        $this->choseRow($row === GTK_INVALID_LIST_POSITION ? null : $row);
-    }
-
-    private function buildColumn(string $title, int $position): GtkColumnViewColumn
-    {
-        $self = WeakReference::create($this);
-        $factory = GtkSignalListItemFactory::new();
-        $this->connect($factory, 'setup', static function (GObject $factory, GtkListItem $item): void {
-            $label = GtkLabel::new(null);
-            $label->setXalign(0.0);
-            $item->setChild($label);
-        });
-        $this->connect($factory, 'bind', static function (GObject $factory, GtkListItem $item) use ($self, $position): void {
-            $number = $item->getItem();
-            $label = $item->getChild();
-            if ($number instanceof GtkStringObject && $label instanceof GtkLabel) {
-                $label->setText($self->get()?->cells[(int) $number->getString()][$position] ?? '');
+        g_signal_connect($this->selection, 'notify::selected', function (): void {
+            $idx = $this->selection->getSelected();
+            if ($idx >= 0 && $idx < count($this->rows)) {
+                $this->rowSelected($idx);
             }
         });
 
-        $column = GtkColumnViewColumn::new($title, $factory);
-        $column->setExpand(true);
-        $column->setResizable(true);
-
-        return $column;
+        $this->applyColumns($this->columns);
+        $this->applyRows($this->rows);
     }
+
+    protected function applyColumns(array $columns): void
+    {
+        foreach ($this->nativeColumns as $col) {
+            $this->widget->removeColumn($col);
+        }
+        $this->nativeColumns = [];
+
+        foreach ($columns as $col) {
+            if (!$col instanceof TableColumn) {
+                continue;
+            }
+            $colId = $col->id;
+            $factory = GtkSignalListItemFactory::new();
+            g_signal_connect($factory, 'setup', static function ($f, $item): void {
+                $item->setChild(GtkLabel::new(''));
+            });
+            g_signal_connect($factory, 'bind', function ($f, $item) use ($colId): void {
+                $pos = $item->getPosition();
+                $child = $item->getChild();
+                if ($child instanceof GtkLabel) {
+                    $child->setText((string) ($this->rows[$pos][$colId] ?? ''));
+                }
+            });
+            $nativeCol = GtkColumnViewColumn::new($col->title, $factory);
+            if (!is_null($col->width)) {
+                $nativeCol->setFixedWidth($col->width);
+            }
+            $this->widget->appendColumn($nativeCol);
+            $this->nativeColumns[] = $nativeCol;
+        }
+    }
+
+    protected function applyRows(array $rows): void
+    {
+        $labels = [];
+        foreach ($rows as $i => $row) {
+            $labels[] = (string) $i;
+        }
+        $this->model->splice(0, $this->model->getNItems(), $labels);
+    }
+
+    protected function applySelectedRow(?int $index): void
+    {
+        if (!is_null($index) && $index >= 0 && $index < count($this->rows)) {
+            $this->selection->setSelected($index);
+        }
+    }
+
+    protected function applyVisible(bool $visible): void { $this->widget->setVisible($visible); }
+    protected function applyEnabled(bool $enabled): void { $this->widget->setSensitive($enabled); }
+    protected function destroyNative(): void { $this->widget->setVisible(false); }
 }

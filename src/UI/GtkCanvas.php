@@ -1,129 +1,319 @@
 <?php
 
-namespace Jovian\Toolkits\GTK\UI;
+namespace Jovian\UIToolkits\GTK\UI;
 
+use NSRect;
+use NSView;
+use GtkBox;
+use NSWindow;
 use GBytes;
+use GtkGLArea;
+use GtkWidget;
+use GdkTexture;
+use GtkPicture;
+use CairoRegion;
+use GdkRectangle;
+use GrapheneRect;
+use GtkContentFit;
+use GdkMacosSurface;
+use GtkOrientation;
 use GdkMemoryFormat;
 use GdkMemoryTexture;
 use GdkMemoryTextureBuilder;
-use GdkRectangle;
-use GdkTexture;
-use CairoRegion;
-use GtkContentFit;
-use GtkPicture;
-use GtkPolicyType;
-use GtkScrolledWindow;
-use Surface\Engines\PixelMemory;
-use Surface\NutsAndBolts\FormatSpec;
 use Surface\Toolkits\UI\TKCanvas;
-use Surface\Toolkits\ToolkitException;
-use Jovian\Toolkits\GTK\UI\Concerns\GtkNative;
+use Surface\Drawing\PixelSurface;
+use Surface\Contracts\Drawing\PixelFormat;
+use Surface\Contracts\Drawing\PixelMemory;
+use Surface\Contracts\Drawing\OutputsPixels;
+use Surface\Contracts\Drawing\Commands\Rect;
+use Surface\Drawing\ShaderSurface;
+use Surface\Contracts\Drawing\NativeHandle;
+use Surface\Contracts\Drawing\DrawingSurface;
+use Surface\Contracts\Drawing\SurfaceBacking;
+use Surface\Contracts\Drawing\SurfaceGeometry;
+use Surface\Contracts\Drawing\NativeHandleKind;
 
 /**
- * A GtkPicture that shows a frame from its memory, inside a scrolled window of its own. The picture's natural size is
- * its texture's, which is the canvas's pixel size and so more than its size in units on a screen of a higher scale;
- * left to the layout it would ask for room the frame made. With both policies external, the scrolled window allocates
- * the picture its own size and reports none of the picture's, and the picture can shrink to nothing: the canvas's size
- * is the layout's alone.
+ * A widget hosting a drawing surface, made to suit the surface.
  *
- * A texture's bytes never change after it is made, so each frame is a copy of the memory (GBytes) and a new texture;
- * where GTK builds textures (4.16 and newer), the builder is told the texture before and the rects that changed, so
- * GTK redraws only those.
+ * A pixel surface gets a GtkPicture, the widget GTK shows a texture in, and a shader surface naming
+ * opengl gets a GtkGLArea. GTK draws both with the rest of the window, so they are clipped and drawn
+ * over as the layout says, and neither has a handle to give: GTK owns the texture and the GL context.
+ *
+ * GTK 4 makes no child windows, so a shader surface that names no graphics API has no handle of GTK's
+ * to be given. On macOS, where the AppKit extension is loaded, it is given the layer of a view laid
+ * over the widget in the window GDK made, which is how a toolkit makes a child of its own there. The
+ * view is moved to where the widget is every turn, and nothing of GTK's is drawn over it. Elsewhere
+ * such a surface is refused.
+ *
+ * Pixels a pixel surface is handed are shown as a memory texture on the picture, stretched to fill
+ * it. GDK copies the bytes when the texture is made, so the pixels handed over are read only while it
+ * is made. On GTK 4.16 and newer the texture is built over the one shown before, with the changed
+ * rectangles as its update region, so GTK uploads only what changed.
  */
-class GtkCanvas extends TKCanvas
+class GTKCanvas extends TKCanvas implements OutputsPixels
 {
-    use GtkNative {
-        releaseNative as private releaseWidget;
+    protected GtkWidget $widget;
+
+    /** The texture the picture shows; null until pixels are first shown. */
+    private ?GdkTexture $shown = null;
+
+    /** Builds each texture over the one shown before, on GTK 4.16 and newer; null elsewhere. */
+    private ?GdkMemoryTextureBuilder $builder = null;
+
+    /**
+     * The view laid over the widget for a shader surface that names no graphics API; null for any
+     * other canvas, and until the widget is in a window.
+     */
+    protected ?NSView $overlay = null;
+
+    public function native(): GtkWidget
+    {
+        return $this->widget;
     }
 
-    private ?GtkPicture $picture = null;
+    /**
+     * The view a shader surface with no graphics API named is drawn on, or null.
+     */
+    public function overlay(): ?NSView
+    {
+        return $this->overlay;
+    }
 
-    /** The texture the picture shows now: the next frame is built from it. */
-    private ?GdkTexture $texture = null;
-
+    /**
+     * A picture for a pixel surface, a GL area for opengl, and for anything else a box that only takes
+     * its place in the layout. The picture fills the place the layout gives it and asks for no size of
+     * its own, so a texture shown in it never grows the canvas.
+     */
     protected function bootstrapNative(): void
     {
-        $this->picture = GtkPicture::new();
-        $this->picture->setCanShrink(true);
-        $this->picture->setContentFit(GtkContentFit::FILL);
+        $surface = $this->hosted();
 
-        $scrolled = GtkScrolledWindow::new();
-        $scrolled->setPolicy(GtkPolicyType::EXTERNAL, GtkPolicyType::EXTERNAL);
-        $scrolled->setChild($this->picture);
-        $this->adoptNative($scrolled);
-    }
+        $this->widget = match (true) {
+            $surface instanceof PixelSurface => GtkPicture::new(),
+            ($surface instanceof ShaderSurface) && ($surface->api === 'opengl') => GtkGLArea::new(),
+            default => GtkBox::new(GtkOrientation::HORIZONTAL, 0),
+        };
 
-    protected function readPixelSize(): array
-    {
-        $scale = $this->readScale();
-
-        return [(int) round($this->native->getWidth() * $scale), (int) round($this->native->getHeight() * $scale)];
-    }
-
-    /**
-     * The surface's fractional scale once the widget is on one, else the widget's own integer factor: GTK rounds the
-     * fractional scale up, so a pixel size from the factor alone would be wrong on a screen at 1.25 or 1.5.
-     */
-    protected function readScale(): float
-    {
-        $surface = $this->native->getNative()?->getSurface();
-
-        return is_null($surface) ? (float) $this->native->getScaleFactor() : $surface->getScale();
-    }
-
-    protected function readFormat(): FormatSpec
-    {
-        return FormatSpec::bgra8Premultiplied();
-    }
-
-    /**
-     * @throws ToolkitException When GTK makes no texture of the memory.
-     */
-    protected function applyMemory(PixelMemory $memory, array $rects): void
-    {
-        $bytes = GBytes::new($memory->address, $memory->stride * $memory->height);
-        $texture = is_null($bytes) ? null : $this->textureOf($bytes, $memory, $rects);
-        if (is_null($texture)) {
-            throw new ToolkitException("GTK makes no texture of {$memory->width} by {$memory->height} pixels for '{$this->path()}'.");
+        if ($this->widget instanceof GtkPicture) {
+            $this->widget->setContentFit(GtkContentFit::FILL);
+            $this->widget->setCanShrink(true);
         }
-
-        $this->picture->setPaintable($texture);
-        $this->texture = $texture;
     }
 
-    /**
-     * @param list<array{int, int, int, int}> $rects
-     */
-    private function textureOf(GBytes $bytes, PixelMemory $memory, array $rects): ?GdkTexture
+    protected function unsuited(DrawingSurface $surface): ?string
     {
-        if (! class_exists(GdkMemoryTextureBuilder::class)) {
-            return GdkMemoryTexture::new($memory->width, $memory->height, GdkMemoryFormat::B8G8R8A8_PREMULTIPLIED, $bytes, $memory->stride);
-        }
+        $results = null;
 
-        $builder = GdkMemoryTextureBuilder::new();
-        $builder->setBytes($bytes);
-        $builder->setWidth($memory->width);
-        $builder->setHeight($memory->height);
-        $builder->setFormat(GdkMemoryFormat::B8G8R8A8_PREMULTIPLIED);
-        $builder->setStride($memory->stride);
-
-        if (! is_null($this->texture) && $this->texture->getWidth() === $memory->width && $this->texture->getHeight() === $memory->height) {
-            $region = CairoRegion::create();
-            foreach ($rects as [$x, $y, $width, $height]) {
-                $region->unionRectangle(new GdkRectangle($x, $y, $width, $height));
+        if ($surface instanceof ShaderSurface) {
+            if (is_null($surface->api)) {
+                $results = $this->laysAView() ? null : 'GTK makes no child window to give a handle from on this system';
+            } elseif ($surface->api !== 'opengl') {
+                $results = "GTK has no widget for [{$surface->api}]";
             }
-            $builder->setUpdateTexture($this->texture);
-            $builder->setUpdateRegion($region);
         }
 
-        return $builder->build();
+        return $results;
     }
 
-    protected function releaseNative(): void
+    /**
+     * A widget is measured, and a view laid over it, once it is on screen in its window.
+     */
+    protected function realized(): bool
     {
-        $this->picture?->setPaintable(null);
-        $this->picture = null;
-        $this->texture = null;
-        $this->releaseWidget();
+        return $this->widget->getMapped();
+    }
+
+    /**
+     * The widget's size in pixels and its surface's pixels per point. A view laid over the widget is
+     * first moved to where the widget is now. A pixel surface is told the format the canvas shows
+     * pixels in.
+     */
+    protected function measure(): SurfaceGeometry
+    {
+        $this->placeOverlay();
+
+        $scale = $this->widget->getNative()?->getSurface()?->getScale() ?? (float) $this->widget->getScaleFactor();
+
+        return new SurfaceGeometry(
+            (int) round($this->widget->getWidth() * $scale),
+            (int) round($this->widget->getHeight() * $scale),
+            $scale,
+            ($this->drawingSurface() ?? $this->hosted()) instanceof PixelSurface ? PixelFormat::ARGB8888 : null,
+        );
+    }
+
+    /**
+     * Shows the pixels as a memory texture on the picture. ARGB8888 is GDK's B8G8R8A8, premultiplied as
+     * a painter paints it. On GTK 4.16 and newer the texture is built over the one shown before at the
+     * same size, with the changed rectangles as its update region; with no rectangle, or at a new size,
+     * all of it is new.
+     */
+    public function output(PixelMemory $pixels, Rect ...$changed): bool
+    {
+        $geometry = $this->drawingSurface()?->geometry();
+
+        if (is_null($geometry) || !($this->widget instanceof GtkPicture)) {
+            return false;
+        }
+
+        [$width, $height] = [$geometry->width, $geometry->height];
+        $format = GdkMemoryFormat::B8G8R8A8_PREMULTIPLIED;
+        $bytes = GBytes::new($pixels->address, $pixels->pitch * $height);
+
+        if (is_null($bytes)) {
+            return false;
+        }
+
+        if ($this->buildsOverTheLast()) {
+            $over = (!is_null($this->shown) && ($this->shown->getWidth() === $width) && ($this->shown->getHeight() === $height) && ($changed !== []))
+                ? $this->shown
+                : null;
+
+            $this->builder ??= GdkMemoryTextureBuilder::new();
+            $this->builder->setBytes($bytes);
+            $this->builder->setWidth($width);
+            $this->builder->setHeight($height);
+            $this->builder->setFormat($format);
+            $this->builder->setStride($pixels->pitch);
+            $this->builder->setUpdateTexture($over);
+            $this->builder->setUpdateRegion(is_null($over) ? null : $this->region($changed, $width, $height));
+
+            $texture = $this->builder->build();
+        } else {
+            $texture = GdkMemoryTexture::new($width, $height, $format, $bytes, $pixels->pitch);
+        }
+
+        if (is_null($texture)) {
+            return false;
+        }
+
+        $this->widget->setPaintable($texture);
+        $this->shown = $texture;
+
+        return true;
+    }
+
+    /**
+     * A picture and a GL area are given neither a handle nor memory. A shader surface with no graphics
+     * API named is given the layer of a view laid over the widget, in the NSWindow of the widget's
+     * GdkSurface; with no such window there is nothing to give it.
+     */
+    protected function back(DrawingSurface $surface): ?SurfaceBacking
+    {
+        if (!($surface instanceof ShaderSurface) || !is_null($surface->api)) {
+            return new SurfaceBacking();
+        }
+
+        if (is_null($this->overlay)) {
+            $gdk = $this->widget->getNative()?->getSurface();
+            $content = ($this->laysAView() && ($gdk instanceof GdkMacosSurface))
+                ? NSWindow::fromPointer($gdk->getNativeWindow())->contentView()
+                : null;
+
+            if ($content) {
+                $view = NSView::initWithFrame(new NSRect(0, 0, 0, 0));
+                $view->setWantsLayer(true);
+                $content->addSubview($view);
+
+                $this->overlay = $view;
+                $this->placeOverlay();
+            }
+        }
+
+        $layer = $this->overlay?->layer();
+
+        return $layer ? new SurfaceBacking(new NativeHandle(NativeHandleKind::COCOA_LAYER, $layer->pointer())) : null;
+    }
+
+    protected function applyVisible(bool $visible): void
+    {
+        $this->widget->setVisible($visible);
+        $this->overlay?->setHidden(!$visible);
+    }
+
+    protected function applyEnabled(bool $enabled): void
+    {
+        $this->widget->setSensitive($enabled);
+    }
+
+    protected function destroyNative(): void
+    {
+        if ($this->widget instanceof GtkPicture) {
+            $this->widget->setPaintable(null);
+        }
+
+        $this->shown = null;
+        $this->builder = null;
+        $this->overlay?->removeFromSuperview();
+        $this->overlay = null;
+        $this->widget->setVisible(false);
+    }
+
+    /**
+     * Whether a texture can be built over the one shown before: GTK 4.16 and newer, with the builder
+     * bound.
+     */
+    private function buildsOverTheLast(): bool
+    {
+        $major = gtk_get_major_version();
+
+        return class_exists(GdkMemoryTextureBuilder::class) && (($major > 4) || (($major === 4) && (gtk_get_minor_version() >= 16)));
+    }
+
+    /**
+     * The changed rectangles as one region of whole pixels inside the texture, counted from the top
+     * left. A rectangle's edges are widened to the pixels they touch.
+     *
+     * @param list<Rect> $changed
+     */
+    private function region(array $changed, int $width, int $height): CairoRegion
+    {
+        $region = CairoRegion::create();
+
+        foreach ($changed as $rect) {
+            $left = max(0, (int) floor($rect->x));
+            $top = max(0, (int) floor($rect->y));
+            $right = min($width, (int) ceil($rect->x + $rect->width));
+            $bottom = min($height, (int) ceil($rect->y + $rect->height));
+
+            if (($right > $left) && ($bottom > $top)) {
+                $region->unionRectangle(new GdkRectangle($left, $top, $right - $left, $bottom - $top));
+            }
+        }
+
+        return $region;
+    }
+
+    /**
+     * Whether a view can be laid over a widget here: on macOS, with the AppKit extension loaded.
+     */
+    private function laysAView(): bool
+    {
+        return (PHP_OS_FAMILY === 'Darwin') && extension_loaded('appkit');
+    }
+
+    /**
+     * Moves the view to the widget's place in its window. GTK gives the widget's box from the top left
+     * of its surface; AppKit counts a view's rows from the bottom unless the view above it is flipped.
+     */
+    private function placeOverlay(): void
+    {
+        $native = $this->widget->getNative();
+        $content = $this->overlay?->superview();
+        $bounds = null;
+
+        if ($content && ($native instanceof GtkWidget) && $this->widget->computeBounds($native, $bounds) && ($bounds instanceof GrapheneRect)) {
+            $native->getSurfaceTransform($left, $top);
+
+            $x = $bounds->origin->x + $left;
+            $y = $bounds->origin->y + $top;
+
+            if (!$content->isFlipped()) {
+                $y = $content->bounds()->height - $y - $bounds->size->height;
+            }
+
+            $this->overlay->setFrame(new NSRect($x, $y, $bounds->size->width, $bounds->size->height));
+        }
     }
 }

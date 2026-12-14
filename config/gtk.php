@@ -1,11 +1,16 @@
 <?php
 
 return [
-    'application_id' => env('APP_ID', 'com.venusian.gtk'),
-    'unique_primary_instance' => false,
-    'loop_drain_limit' => 64,
-    'video' => [
-        'driver' => env('GTK_VIDEO_DRIVER', 'gtk'),
-        'position_interval' => 100,
-    ],
+    /*
+    |----------------------------------------------------------------------
+    | Color Scheme
+    |----------------------------------------------------------------------
+    |
+    | 'auto' follows the system's light or dark appearance. 'light' and
+    | 'dark' hold the application to one, whatever the system chose.
+    |
+    | Supported: "auto", "light", "dark"
+    |
+    */
+    'color_scheme' => env('GTK_COLOR_SCHEME', 'auto'),
 ];

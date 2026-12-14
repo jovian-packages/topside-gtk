@@ -1,56 +1,26 @@
 <?php
 
-namespace Jovian\Toolkits\GTK\UI;
+namespace Jovian\UIToolkits\GTK\UI;
 
-use GtkScale;
-use WeakReference;
-use GtkOrientation;
-use RuntimeException;
 use Surface\Toolkits\UI\TKSlider;
-use Jovian\Toolkits\GTK\UI\Concerns\GtkNative;
 
-/**
- * A GtkScale without its number.
- */
-class GtkSlider extends TKSlider
+class GTKSlider extends TKSlider
 {
-    use GtkNative;
+    protected \GtkScale $widget;
+
+    public function native(): \GtkScale { return $this->widget; }
 
     protected function bootstrapNative(): void
     {
-        [$min, $max] = [$this->min(), $this->max()];
-        $scale = GtkScale::newWithRange(GtkOrientation::HORIZONTAL, $min, $max, ($max - $min) / 100)
-            ?? throw new RuntimeException("GTK made no slider from {$min} to {$max}.");
-        $scale->setDrawValue(false);
-        // newWithRange() rounds to its step's digits until the increments are set.
-        $scale->setIncrements(($max - $min) / 100, ($max - $min) / 10);
-        $scale->setValue($this->value());
-        $this->adoptNative($scale);
-        $this->declare('min-width', '120px');
-
-        $self = WeakReference::create($this);
-        $this->connect($scale, 'value-changed', static function () use ($self): void {
-            $slider = $self->get();
-            $slider?->slid($slider->scaleNative()->getValue());
+        $this->widget = \GtkScale::newWithRange(\GtkOrientation::HORIZONTAL, $this->min, $this->max, 1.0);
+        $this->widget->setValue($this->value);
+        g_signal_connect($this->widget, 'value-changed', function (): void {
+            $this->changed($this->widget->getValue());
         });
     }
 
-    protected function applyValue(float $value): void
-    {
-        $this->scaleNative()->setValue($value);
-    }
-
-    protected function applyRange(float $min, float $max, float $value): void
-    {
-        $scale = $this->scaleNative();
-        $scale->setRange($min, $max);
-        $scale->setIncrements(($max - $min) / 100, ($max - $min) / 10);
-        $scale->setValue($value);
-    }
-
-    private function scaleNative(): GtkScale
-    {
-        /** @var GtkScale */
-        return $this->native();
-    }
+    protected function applyValue(float $value): void { $this->widget->setValue($value); }
+    protected function applyVisible(bool $visible): void { $this->widget->setVisible($visible); }
+    protected function applyEnabled(bool $enabled): void { $this->widget->setSensitive($enabled); }
+    protected function destroyNative(): void { $this->widget->hide(); }
 }

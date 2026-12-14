@@ -1,65 +1,54 @@
 <?php
 
-namespace Jovian\Toolkits\GTK\UI;
+namespace Jovian\UIToolkits\GTK\UI;
 
-use GtkFixed as NativeFixed;
-use Surface\Toolkits\ToolkitException;
 use Surface\Toolkits\UI\TKFixed;
 use Surface\Toolkits\UI\TKPrimitive;
-use Surface\Contracts\Toolkits\UI\Placement;
-use Surface\Contracts\Toolkits\UI\TKPrimitive as ChildContract;
-use Jovian\Toolkits\GTK\UI\Concerns\GtkNative;
+use Surface\Contracts\Toolkits\UI\TKPrimitive as PrimitiveContract;
 
-/**
- * A GtkFixed: each child put at its frame's position and sized to its frame (or its minimum
- * size, when larger).
- */
-class GtkFixed extends TKFixed
+class GTKFixed extends TKFixed
 {
-    use GtkNative;
+    protected \GtkFixed $widget;
 
-    protected function bootstrapNative(): void
+    public function native(): \GtkFixed { return $this->widget; }
+
+    protected function bootstrapNative(): void { $this->widget = \GtkFixed::new(); }
+
+    protected function applyChildFrame(PrimitiveContract $child, int $x, int $y, ?int $width, ?int $height): void
     {
-        $this->adoptNative(NativeFixed::new());
+        $native = $child->native();
+        if ($native instanceof \GtkWidget) {
+            $this->widget->move($native, (float) $x, (float) $y);
+            if (!is_null($width) || !is_null($height)) {
+                $native->setSizeRequest($width ?? -1, $height ?? -1);
+            }
+        }
     }
 
-    protected function attachNative(TKPrimitive $child): void
+    protected function applyVisible(bool $visible): void { $this->widget->setVisible($visible); }
+    protected function applyEnabled(bool $enabled): void { $this->widget->setSensitive($enabled); }
+
+    protected function attachChildNative(TKPrimitive $child): void
     {
-        $frame = $child->placement();
-        $this->fixedNative()->put($child->native(), (float) $frame->x, (float) $frame->y);
-        $this->sizeChild($child, $frame);
+        $native = $child->native();
+        if ($native instanceof \GtkWidget) {
+            $this->widget->put($native, 0.0, 0.0);
+        }
     }
 
-    protected function detachNative(TKPrimitive $child): void
+    protected function detachChildNative(TKPrimitive $child): void
     {
-        $this->fixedNative()->remove($child->native());
+        $native = $child->native();
+        if ($native instanceof \GtkWidget) {
+            $this->widget->remove($native);
+        }
     }
 
-    protected function applyFrame(ChildContract $child, Placement $frame): void
+    protected function reorderChildNative(TKPrimitive $child, int $index): void
     {
-        $this->fixedNative()->move($child->native(), (float) $frame->x, (float) $frame->y);
-        $this->sizeChild($child, $frame);
+        $this->detachChildNative($child);
+        $this->attachChildNative($child);
     }
 
-    /**
-     * Never reached: only a column or row lets a child move (TKPrimitive::moveTo refuses here).
-     *
-     * @throws ToolkitException
-     */
-    protected function reorderNative(TKPrimitive $child, int $index): void
-    {
-        throw new ToolkitException("'{$this->path()}' keeps no order: its children are placed by frame.");
-    }
-
-    private function sizeChild(TKPrimitive $child, Placement $frame): void
-    {
-        [$width, $height] = $child->minimumSize();
-        $child->native()->setSizeRequest(max($width, $frame->width), max($height, $frame->height));
-    }
-
-    private function fixedNative(): NativeFixed
-    {
-        /** @var NativeFixed */
-        return $this->native();
-    }
+    protected function destroyNative(): void { $this->widget->hide(); }
 }

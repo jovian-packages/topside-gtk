@@ -1,68 +1,67 @@
 <?php
 
-namespace Jovian\Toolkits\GTK\UI;
+namespace Jovian\UIToolkits\GTK\UI;
 
-use GtkLabel;
-use GtkWidget;
-use GtkNotebook;
-use WeakReference;
 use Surface\Toolkits\UI\TKTabView;
 use Surface\Toolkits\UI\TKPrimitive;
-use Jovian\Toolkits\GTK\UI\Concerns\GtkNative;
 
-/**
- * A GtkNotebook. switch-page comes for what code does too; that is inside write().
- */
-class GtkTabView extends TKTabView
+class GTKTabView extends TKTabView
 {
-    use GtkNative;
+    protected \GtkNotebook $widget;
+
+    public function native(): \GtkNotebook { return $this->widget; }
 
     protected function bootstrapNative(): void
     {
-        $book = GtkNotebook::new();
-        $book->setScrollable(true);
-        $this->adoptNative($book);
-
-        $self = WeakReference::create($this);
-        $this->connect($book, 'switch-page', static function (GtkNotebook $book, GtkWidget $page) use ($self): void {
-            $self->get()?->chosen($book->pageNum($page));
+        $this->widget = \GtkNotebook::new();
+        g_signal_connect($this->widget, 'switch-page', function ($nb, $page, int $pageNum): void {
+            $this->tabChanged($pageNum);
         });
     }
 
-    protected function attachNative(TKPrimitive $child): void
-    {
-        $this->bookNative()->appendPage($child->native(), GtkLabel::new($this->title($child->name())));
-    }
+    protected function applySelected(int $index): void { $this->widget->setCurrentPage($index); }
 
-    protected function detachNative(TKPrimitive $child): void
+    protected function applyTitles(array $titles): void
     {
-        $number = $this->bookNative()->pageNum($child->native());
-        if ($number >= 0) {
-            $this->bookNative()->removePage($number);
+        $i = 0;
+        foreach ($this->children as $child) {
+            $native = $child->native();
+            if ($native instanceof \GtkWidget && isset($titles[$i])) {
+                $this->widget->setTabLabelText($native, $titles[$i]);
+            }
+            $i++;
         }
     }
 
-    protected function reorderNative(TKPrimitive $child, int $index): void
+    protected function applyVisible(bool $visible): void { $this->widget->setVisible($visible); }
+    protected function applyEnabled(bool $enabled): void { $this->widget->setSensitive($enabled); }
+
+    protected function attachChildNative(TKPrimitive $child): void
     {
-        $book = $this->bookNative();
-        $page = $child->native();
-        $book->removePage($book->pageNum($page));
-        $book->insertPage($page, GtkLabel::new($this->title($child->name())), $index);
+        $native = $child->native();
+        if ($native instanceof \GtkWidget) {
+            $index = count($this->children) - 1;
+            $title = $this->titles[$index] ?? $child->name();
+            $this->widget->appendPage($native, \GtkLabel::new($title));
+        }
     }
 
-    protected function applyTitle(TKPrimitive $page, string $title): void
+    protected function detachChildNative(TKPrimitive $child): void
     {
-        $this->bookNative()->setTabLabelText($page->native(), $title);
+        $native = $child->native();
+        if ($native instanceof \GtkWidget) {
+            $page = $this->widget->pageNum($native);
+            if ($page >= 0) {
+                $this->widget->removePage($page);
+            }
+        }
     }
 
-    protected function applySelected(TKPrimitive $page): void
+    protected function reorderChildNative(TKPrimitive $child, int $index): void
     {
-        $this->bookNative()->setCurrentPage($this->bookNative()->pageNum($page->native()));
+        $this->detachChildNative($child);
+        $this->attachChildNative($child);
     }
 
-    private function bookNative(): GtkNotebook
-    {
-        /** @var GtkNotebook */
-        return $this->native();
-    }
+    protected function destroyNative(): void { $this->widget->hide(); }
 }
