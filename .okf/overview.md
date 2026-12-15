@@ -58,6 +58,8 @@ The `venusian-surface/*` floor is 0.11.6: the components published before it hol
 | `Providers\GTKServiceProvider` | merges and publishes the config, binds the bridges |
 | `Exceptions\GTKWindowingException` | `noDisplay()` factory; the bridge does not throw it |
 | `Actions\macOS\RemoveDockIcon` | takes the process out of the Dock on a Mac with ext-appkit loaded |
+| `Drawing\PicturePixels` | shows a painter's pixels as a memory texture on a `GtkPicture`, for the canvas and a window staged for a pixel surface; on GTK 4.16 and newer each texture is built over the last with the changed rectangles as its update region |
+| `Windowing\GTKWindow` | a window staged for a pixel surface holds a `GtkPicture` as its child, is measured by it, states `ARGB8888` and answers `OutputsPixels::output()` through `PicturePixels` |
 
 `GTKWindowingAPI`:[^api]
 

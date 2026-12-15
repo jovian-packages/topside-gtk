@@ -28,6 +28,7 @@
         "ext-gtk": "^0.11.3",
         "venusian-surface/contracts": "^0.11.6",
         "venusian-surface/drawing": "^0.11.6",
+        "venusian-surface/input": "^0.11.6",
         "venusian-surface/toolkits": "^0.11.6",
         "venusian-surface/windowing": "^0.11.6",
         "venusian-voyager/contracts": "^0.11.2",

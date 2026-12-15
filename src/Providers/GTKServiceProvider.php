@@ -5,6 +5,8 @@ namespace Jovian\UIToolkits\GTK\Providers;
 use Jovian\UIToolkits\GTK\Toolkits\GTKToolkitBridge;
 use Jovian\UIToolkits\GTK\Windowing\GTKWindowBridge;
 use ReflectionException;
+use Surface\Input\InputManager;
+use Jovian\UIToolkits\GTK\Input\GTKInput;
 use Voyager\Contracts\Core\FrameworkCore;
 use Voyager\NutsAndBolts\ServiceProvider;
 
@@ -14,6 +16,7 @@ class GTKServiceProvider extends ServiceProvider
     {
         $this->mergeConfigs();
         $this->registerSingletons();
+        $this->registerInput();
     }
 
     public function boot(): void
@@ -59,5 +62,20 @@ class GTKServiceProvider extends ServiceProvider
 
         $this->app->registerSingleton(GTKToolkitBridge::class, fn(FrameworkCore $app) => new GTKToolkitBridge($app));
         $this->app->alias(GTKToolkitBridge::class, 'toolkit-bridge:gtk');
+    }
+
+    /**
+     * Adds GTK's input driver to topside's manager, for the keys and mouse of GTK's windows, staged or
+     * holding widgets.
+     */
+    protected function registerInput(): void
+    {
+        $this->callAfterResolving(
+            InputManager::class,
+            fn(InputManager $drivers) => $drivers->extend(
+                'gtk',
+                fn(FrameworkCore $app) => new GTKInput($app->make(GTKWindowBridge::class)),
+            ),
+        );
     }
 }

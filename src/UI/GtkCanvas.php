@@ -6,21 +6,14 @@ use NSRect;
 use NSView;
 use GtkBox;
 use NSWindow;
-use GBytes;
 use GtkGLArea;
 use GtkWidget;
-use GdkTexture;
 use GtkPicture;
-use CairoRegion;
-use GdkRectangle;
 use GrapheneRect;
-use GtkContentFit;
 use GdkMacosSurface;
 use GtkOrientation;
-use GdkMemoryFormat;
-use GdkMemoryTexture;
-use GdkMemoryTextureBuilder;
 use Surface\Toolkits\UI\TKCanvas;
+use Jovian\UIToolkits\GTK\Drawing\PicturePixels;
 use Surface\Drawing\PixelSurface;
 use Surface\Contracts\Drawing\PixelFormat;
 use Surface\Contracts\Drawing\PixelMemory;
@@ -47,19 +40,14 @@ use Surface\Contracts\Drawing\NativeHandleKind;
  * such a surface is refused.
  *
  * Pixels a pixel surface is handed are shown as a memory texture on the picture, stretched to fill
- * it. GDK copies the bytes when the texture is made, so the pixels handed over are read only while it
- * is made. On GTK 4.16 and newer the texture is built over the one shown before, with the changed
- * rectangles as its update region, so GTK uploads only what changed.
+ * it, as a staged window shows them (PicturePixels).
  */
 class GTKCanvas extends TKCanvas implements OutputsPixels
 {
     protected GtkWidget $widget;
 
-    /** The texture the picture shows; null until pixels are first shown. */
-    private ?GdkTexture $shown = null;
-
-    /** Builds each texture over the one shown before, on GTK 4.16 and newer; null elsewhere. */
-    private ?GdkMemoryTextureBuilder $builder = null;
+    /** Shows the pixels a pixel surface is handed on the picture; null for any other canvas. */
+    private ?PicturePixels $pixels = null;
 
     /**
      * The view laid over the widget for a shader surface that names no graphics API; null for any
@@ -90,14 +78,13 @@ class GTKCanvas extends TKCanvas implements OutputsPixels
         $surface = $this->hosted();
 
         $this->widget = match (true) {
-            $surface instanceof PixelSurface => GtkPicture::new(),
+            $surface instanceof PixelSurface => PicturePixels::picture(),
             ($surface instanceof ShaderSurface) && ($surface->api === 'opengl') => GtkGLArea::new(),
             default => GtkBox::new(GtkOrientation::HORIZONTAL, 0),
         };
 
         if ($this->widget instanceof GtkPicture) {
-            $this->widget->setContentFit(GtkContentFit::FILL);
-            $this->widget->setCanShrink(true);
+            $this->pixels = new PicturePixels();
         }
     }
 
@@ -144,54 +131,23 @@ class GTKCanvas extends TKCanvas implements OutputsPixels
     }
 
     /**
-     * Shows the pixels as a memory texture on the picture. ARGB8888 is GDK's B8G8R8A8, premultiplied as
-     * a painter paints it. On GTK 4.16 and newer the texture is built over the one shown before at the
-     * same size, with the changed rectangles as its update region; with no rectangle, or at a new size,
-     * all of it is new.
+     * Shows the changed rectangles on the picture; with no rectangle, or at a new size, all of the
+     * pixels. What could not be shown is logged with its reason.
      */
     public function output(PixelMemory $pixels, Rect ...$changed): bool
     {
         $geometry = $this->drawingSurface()?->geometry();
+        $refusal = match (true) {
+            is_null($geometry) => 'it hosts no surface',
+            !($this->widget instanceof GtkPicture) || is_null($this->pixels) => 'it was not made for a pixel surface',
+            default => $this->pixels->show($this->widget, $geometry, $pixels, ...$changed),
+        };
 
-        if (is_null($geometry) || !($this->widget instanceof GtkPicture)) {
-            return false;
+        if ($refusal) {
+            $this->logFailure("Canvas [{$this->path()}] showed no frame: {$refusal}.");
         }
 
-        [$width, $height] = [$geometry->width, $geometry->height];
-        $format = GdkMemoryFormat::B8G8R8A8_PREMULTIPLIED;
-        $bytes = GBytes::new($pixels->address, $pixels->pitch * $height);
-
-        if (is_null($bytes)) {
-            return false;
-        }
-
-        if ($this->buildsOverTheLast()) {
-            $over = (!is_null($this->shown) && ($this->shown->getWidth() === $width) && ($this->shown->getHeight() === $height) && ($changed !== []))
-                ? $this->shown
-                : null;
-
-            $this->builder ??= GdkMemoryTextureBuilder::new();
-            $this->builder->setBytes($bytes);
-            $this->builder->setWidth($width);
-            $this->builder->setHeight($height);
-            $this->builder->setFormat($format);
-            $this->builder->setStride($pixels->pitch);
-            $this->builder->setUpdateTexture($over);
-            $this->builder->setUpdateRegion(is_null($over) ? null : $this->region($changed, $width, $height));
-
-            $texture = $this->builder->build();
-        } else {
-            $texture = GdkMemoryTexture::new($width, $height, $format, $bytes, $pixels->pitch);
-        }
-
-        if (is_null($texture)) {
-            return false;
-        }
-
-        $this->widget->setPaintable($texture);
-        $this->shown = $texture;
-
-        return true;
+        return is_null($refusal);
     }
 
     /**
@@ -240,49 +196,13 @@ class GTKCanvas extends TKCanvas implements OutputsPixels
     protected function destroyNative(): void
     {
         if ($this->widget instanceof GtkPicture) {
-            $this->widget->setPaintable(null);
+            $this->pixels?->release($this->widget);
         }
 
-        $this->shown = null;
-        $this->builder = null;
+        $this->pixels = null;
         $this->overlay?->removeFromSuperview();
         $this->overlay = null;
         $this->widget->setVisible(false);
-    }
-
-    /**
-     * Whether a texture can be built over the one shown before: GTK 4.16 and newer, with the builder
-     * bound.
-     */
-    private function buildsOverTheLast(): bool
-    {
-        $major = gtk_get_major_version();
-
-        return class_exists(GdkMemoryTextureBuilder::class) && (($major > 4) || (($major === 4) && (gtk_get_minor_version() >= 16)));
-    }
-
-    /**
-     * The changed rectangles as one region of whole pixels inside the texture, counted from the top
-     * left. A rectangle's edges are widened to the pixels they touch.
-     *
-     * @param list<Rect> $changed
-     */
-    private function region(array $changed, int $width, int $height): CairoRegion
-    {
-        $region = CairoRegion::create();
-
-        foreach ($changed as $rect) {
-            $left = max(0, (int) floor($rect->x));
-            $top = max(0, (int) floor($rect->y));
-            $right = min($width, (int) ceil($rect->x + $rect->width));
-            $bottom = min($height, (int) ceil($rect->y + $rect->height));
-
-            if (($right > $left) && ($bottom > $top)) {
-                $region->unionRectangle(new GdkRectangle($left, $top, $right - $left, $bottom - $top));
-            }
-        }
-
-        return $region;
     }
 
     /**
