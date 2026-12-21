@@ -1,7 +1,7 @@
 {
     "name": "jovian/topside-gtk",
     "description": "GTK4 integration for Venusian Topside (A VenusianPHP Framework)",
-    "version": "0.11.6",
+    "version": "0.12.0",
     "type": "library",
     "keywords": [
         "framework",
@@ -12,10 +12,10 @@
         "gtk4"
     ],
     "license": "MIT",
-    "homepage": "https://venusian.projectsaturnstudios.com/ecosystem/jovian/venusian-gtk/0.11.x",
+    "homepage": "https://venusian.projectsaturnstudios.com/ecosystem/jovian/topside-gtk/0.12.x",
     "support": {
-        "issues": "https://github.com/jovian-packages/venusian-gtk/issues",
-        "source": "https://github.com/jovian-packages/venusian-gtk"
+        "issues": "https://github.com/jovian-packages/topside-gtk/issues",
+        "source": "https://github.com/jovian-packages/topside-gtk"
     },
     "authors": [
         {
@@ -25,19 +25,23 @@
     ],
     "require": {
         "php": "~8.4.27||^8.5.12",
-        "ext-gtk": "^0.11.3",
-        "venusian-surface/contracts": "^0.11.6",
-        "venusian-surface/drawing": "^0.11.6",
-        "venusian-surface/input": "^0.11.6",
-        "venusian-surface/toolkits": "^0.11.6",
-        "venusian-surface/windowing": "^0.11.6",
-        "venusian-voyager/contracts": "^0.11.2",
-        "venusian-voyager/nuts-and-bolts": "^0.11.2"
+        "ext-gtk": "^0.12.0",
+        "ext-mbstring": "*",
+        "venusian-surface/contracts": "^0.12.0",
+        "venusian-surface/drawing": "^0.12.0",
+        "venusian-surface/input": "^0.12.0",
+        "venusian-surface/media": "^0.12.0",
+        "venusian-surface/toolkits": "^0.12.0",
+        "venusian-surface/windowing": "^0.12.0",
+        "venusian-voyager/contracts": "^0.12.0",
+        "venusian-voyager/nuts-and-bolts": "^0.12.0"
     },
     "require-dev": {
-        "pestphp/pest": "^4",
-        "venusian/framework": "^0.11.2",
-        "venusian/topside": "^0.11.6"
+        "ext-gstreamer": "^0.12.0",
+        "ext-posi": "^0.12.0",
+        "pestphp/pest": "^5",
+        "venusian/framework": "^0.12.0",
+        "venusian/topside": "^0.12.0"
     },
     "suggest": {
         "ext-appkit": "Takes the process out of the macOS Dock when the library goes offline."
@@ -60,7 +64,7 @@
     },
     "extra": {
         "branch-alias": {
-            "dev-main": "0.11.x-dev"
+            "dev-main": "0.12.x-dev"
         },
         "venusian": {
             "providers": [

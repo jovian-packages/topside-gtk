@@ -1,43 +1,52 @@
 ---
 type: Runbook
 title: Testing
-description: The unit suite against the real GTK library, installed through a throwaway composer file beside local topside and framework copies.
+description: Verify GTK windowing, widgets, input and native playback in separate PHP processes.
 tags: [testing, pest, gtk]
 status: draft
-generated: { by: claude-opus/5.5, at: 2026-12-10T22:30:00Z }
-sources:
-  - id: tests
-    resource: tests/Unit/GTKWindowBridgeTest.php
-    title: bridge tests
-  - id: api-tests
-    resource: tests/Unit/GTKWindowingAPITest.php
-    title: API tests
-  - id: composer
-    resource: composer.json
-    title: Package manifest
+generated: { by: codex, at: 2026-12-21T18:41:54+00:00 }
 ---
 
-# Rule
+# Setup
 
-No fake library: the suite calls GTK through `ext-gtk`, in a session that can show windows. GTK stays initialized once any test has brought it online; the tests assert the bridge's answers and, on a Mac with ext-appkit, that the Dock icon is gone after `takeOffline()`.[^tests]
+Use a graphical session even for window-free checks. Load mbstring, gtk, gstreamer and posi. Use the 0.12 extension line with epoll on Linux or kqueue on macOS. On macOS use Homebrew GStreamer so it shares GTK's GLib. Optional AppKit enables native overlay and Dock checks.
 
-The bridge is built with a bare `Voyager\Core\RenderedInstance` holding a config `Repository` and a logger that keeps what it is given, so a test reads back the warning a failed call logged.
+From the package root, use a fresh workbench for each PHP version.
 
-# Run
+```bash
+workbench="$(mktemp -d)"
+cp -R composer.json src config tests "$workbench/"
+cd "$workbench"
+composer update --prefer-stable --no-interaction --no-progress
+composer check-platform-reqs
+```
 
-`composer.json` keeps no path repository. While topside's `Surface\Windowing` classes are unreleased:
+# Window-free checks
 
-* Write `composer.run.json`: `composer.json` with the `venusian*` and `ext-*` constraints set to `*`, plus path repositories `../../venusian/topside` and `../../venusian/framework`.
-* `COMPOSER=composer.run.json composer install` through the PHP that has `ext-gtk`.
-* `zhp vendor/bin/pest tests/Unit` (7 passed on Homebrew PHP 8.4 ZTS, macOS, 2026-12-09).
-* `tests/Unit/GTKWindowTest.php` and `tests/Unit/GTKWindowOpenTest.php` each open one real window in the whole file: the first stages a bordered, resizable window, the second opens one for widgets with neither borders nor edges to drag; every other test in them is refused before a window is made. Run each alone, once; on the Mac only with Angel's go-ahead. Both passed on x86_64 Ubuntu 24.04, X11, PHP 8.4 ZTS, 2026-12-10.
-* `tests/Feature/GTKDrawingSurfaceTest.php` opens one real window in the whole file: one test stages a window, commits until it is mapped, checks the handle and size, then closes it; two refusals open none. Run it alone, once, on a Linux machine; on the Mac only with Angel's go-ahead (3 passed on x86_64 Ubuntu 24.04 (GTK 4.14.5), X11, PHP 8.4 ZTS).
-* After: delete `vendor/`, `composer.run.json` and its lock file.
+Each PHP process has its own GTK initialization and application registration.
 
-# Related
+```bash
+for name in GTKWindowingAPI GTKWindowBridge GTKMenuBar GTKSleeper; do
+    php -d memory_limit=128M vendor/bin/pest --ci --fail-on-skipped "tests/Unit/${name}Test.php" || break
+done
+```
 
-* [overview](/overview.md) · [connecting](/connecting.md)
+# Window checks
 
-[^tests]: bridge tests
-[^api-tests]: API tests
-[^composer]: Package manifest
+Get Angel's go-ahead before opening windows on the Mac. Run each file once, individually. Three unit files and five feature files open windows.
+
+```bash
+for file in tests/Unit/GTKCommitTest.php tests/Unit/GTKWindowTest.php tests/Unit/GTKWindowOpenTest.php tests/Feature/*Test.php; do
+    php -d memory_limit=128M vendor/bin/pest --ci --fail-on-skipped "$file" || break
+done
+```
+
+The widget file plays a muted clip and generated audio through GTK's media module when present. It always exercises the Topside player path using [ClipPlayer](../../tests/Fixtures/ClipPlayer.php) and ext-gstreamer. The fixture decodes real frames and sends audio to a silent sink. Without the GTK module the test also checks the error delivered when no player is configured.
+
+Discard the workbench after testing.
+
+# CI
+
+[tests.yml](../../.github/workflows/tests.yml) runs PHP 8.4, 8.5 and 8.6 on Ubuntu 24.04. Each job verifies the four native modules before Composer, then checks GTK's actual media backend under Xvfb. Each test file runs with a fresh D-Bus session and display. Skipped tests fail CI.
+
+On a push to main, each job looks for a successful default-branch push of this workflow at the exact commit. An inconclusive lookup runs fresh tests. Manual runs and pull requests run all tests. Tags do not start this workflow.

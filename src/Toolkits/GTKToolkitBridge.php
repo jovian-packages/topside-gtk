@@ -3,6 +3,9 @@
 namespace Jovian\UIToolkits\GTK\Toolkits;
 
 use GtkWindow;
+use GtkMediaFile;
+use Surface\Media\MediaPlayerManager;
+use Surface\Contracts\Media\PlaysMedia;
 use Surface\Toolkits\ToolkitLibraryConnectionBridge;
 use Surface\Contracts\Toolkits\Menus\NativeMenuBar;
 use Surface\Contracts\Toolkits\UI\TKRow;
@@ -11,9 +14,11 @@ use Surface\Contracts\Toolkits\UI\TKGrid;
 use Surface\Contracts\Toolkits\UI\TKLink;
 use Surface\Contracts\Toolkits\UI\TKTree;
 use Surface\Contracts\Toolkits\UI\TKFixed;
+use Surface\Contracts\Toolkits\UI\TKAudio;
 use Surface\Contracts\Toolkits\UI\TKImage;
 use Surface\Contracts\Toolkits\UI\TKLabel;
 use Surface\Contracts\Toolkits\UI\TKTable;
+use Surface\Contracts\Toolkits\UI\TKVideo;
 use Surface\Contracts\Toolkits\UI\TKSpacer;
 use Surface\Contracts\Toolkits\UI\TKButton;
 use Surface\Contracts\Toolkits\UI\TKCanvas;
@@ -45,9 +50,13 @@ use Jovian\UIToolkits\GTK\UI\GTKGrid;
 use Jovian\UIToolkits\GTK\UI\GTKLink;
 use Jovian\UIToolkits\GTK\UI\GTKTree;
 use Jovian\UIToolkits\GTK\UI\GTKFixed;
+use Jovian\UIToolkits\GTK\UI\GTKAudio;
 use Jovian\UIToolkits\GTK\UI\GTKImage;
 use Jovian\UIToolkits\GTK\UI\GTKLabel;
 use Jovian\UIToolkits\GTK\UI\GTKTable;
+use Jovian\UIToolkits\GTK\UI\GTKVideo;
+use Jovian\UIToolkits\GTK\UI\GTKPlayerAudio;
+use Jovian\UIToolkits\GTK\UI\GTKPlayerVideo;
 use Jovian\UIToolkits\GTK\UI\GTKSpacer;
 use Jovian\UIToolkits\GTK\UI\GTKButton;
 use Jovian\UIToolkits\GTK\UI\GTKCanvas;
@@ -84,6 +93,58 @@ class GTKToolkitBridge extends ToolkitLibraryConnectionBridge
         $native = $window?->nativeWindow();
 
         return new GTKMenuBar($native instanceof GtkWindow ? $native : null, $this->menuCoordinator->isMac());
+    }
+
+    /**
+     * The video and audio widgets are chosen when one is asked for: whether GTK has a media module is
+     * known only once GTK is initialised.
+     */
+    public function primitiveFor(string $contract): ?string
+    {
+        return match (true) {
+            ($contract === TKVideo::class) && !$this->playsWithGTK() => GTKPlayerVideo::class,
+            ($contract === TKAudio::class) && !$this->playsWithGTK() => GTKPlayerAudio::class,
+            default => parent::primitiveFor($contract),
+        };
+    }
+
+    /**
+     * Why there is no player driver to play with, or null when there is one.
+     */
+    public function playerRefusal(): ?string
+    {
+        $name = $this->app['config']['media.player'] ?? null;
+
+        return match (true) {
+            is_null($name) || ($name === '') => ($this->media() === 'player')
+                ? 'config names no driver in [media.player]'
+                : 'it has no media module of its own, and config names no driver in [media.player]',
+            !$this->app->has(MediaPlayerManager::class)
+                || !$this->app->make(MediaPlayerManager::class)->registered($name) => "no package registered a driver named [{$name}] for [media.player]",
+            default => null,
+        };
+    }
+
+    /**
+     * A driver of its own for one widget, of the kind config.media.player names.
+     */
+    public function playerDriver(): PlaysMedia
+    {
+        return $this->app->make(MediaPlayerManager::class)->player($this->app['config']['media.player']);
+    }
+
+    private function media(): string
+    {
+        return (string) ($this->app['config']['ui-toolkits.libraries.gtk.media'] ?? 'auto');
+    }
+
+    private function playsWithGTK(): bool
+    {
+        return match ($this->media()) {
+            'gtk' => true,
+            'player' => false,
+            default => !gtk_is_initialized() || (GtkMediaFile::new()->typeName() !== 'GtkNoMediaFile'),
+        };
     }
 
     protected function wireAPILibrary(): void
@@ -124,6 +185,8 @@ class GTKToolkitBridge extends ToolkitLibraryConnectionBridge
             ->registerPrimitive(TKTable::class, GTKTable::class)
             ->registerPrimitive(TKTree::class, GTKTree::class)
             ->registerPrimitive(TKSpacer::class, GTKSpacer::class)
-            ->registerPrimitive(TKCanvas::class, GTKCanvas::class);
+            ->registerPrimitive(TKCanvas::class, GTKCanvas::class)
+            ->registerPrimitive(TKVideo::class, GTKVideo::class)
+            ->registerPrimitive(TKAudio::class, GTKAudio::class);
     }
 }

@@ -32,9 +32,7 @@ sources:
 
 GTK has no call that undoes `gtk_init_check()`: the library stays initialized for the life of the process.
 
-`takeOffline()`:[^bridge] when `allWindowsClosed()` answers yes, the online mark is cleared, `RemoveDockIcon` runs, `true`. Otherwise `false` and a warning.
-
-`allWindowsClosed()` answers yes: the package opens no window and keeps no list of them.
+The bridge refuses to go offline while a window is open or staged. Once all windows close, `takeOffline()` releases the quit action and sleeper, clears the online mark and calls `RemoveDockIcon`.[^bridge]
 
 Online again: `gtk_init_check()` answers `true` on an initialized library, so `bringOnline()` is `true`.[^tests]
 
@@ -61,7 +59,7 @@ GTK is started once for the whole process. Whether it is online is kept by `Wind
 
 # Related
 
-* [overview](/overview.md)
+* [overview](overview.md)
 
 [^bridge]: GTKWindowBridge
 [^api]: GTKWindowingAPI

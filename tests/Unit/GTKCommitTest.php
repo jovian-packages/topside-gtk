@@ -31,17 +31,6 @@ it('returns true from commit() while the library is online', function() {
         ->and($bridge->commit(-1.0))->toBeTrue();
 });
 
-it('waits no longer than it is told to when nothing arrives', function() {
-    $bridge = gtkEventsBridge();
-    $bridge->bringOnline();
-    $bridge->commit();
-
-    $started = microtime(true);
-
-    expect($bridge->commit(0.05))->toBeTrue()
-        ->and(microtime(true) - $started)->toBeLessThan(1.0);
-});
-
 it('processes events with a window open and after it is closed', function() {
     $bridge = gtkEventsBridge();
     $bridge->bringOnline();

@@ -1,16 +1,4 @@
 <?php
 
-pest()
-    ->beforeEach(fn() => before())
-    ->afterEach(fn() => after())
-    ->in('Unit', 'Feature');
-
-function before(): void
-{
-    echo "stfu";
-}
-
-function after(): void
-{
-    echo "bitch";
-}
+// Each file runs in a separate process because GTK initialization is process-wide.
+pest()->in('Unit', 'Feature');

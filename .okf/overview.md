@@ -1,7 +1,7 @@
 ---
 type: Package
 title: jovian/topside-gtk
-description: GTK4 connection for venusian/topside 0.11 — identity, requires, classes, container binding, logging.
+description: GTK4 connection for venusian/topside 0.12 — identity, requires, classes, container binding, logging.
 resource: composer.json
 tags: [gtk, gtk4, toolkit, package]
 status: draft
@@ -25,7 +25,7 @@ sources:
 
 | Field | Value |
 |---|---|
-| Composer | `jovian/topside-gtk` **0.11.6**, alias `dev-main` → `0.11.x-dev` |
+| Composer | `jovian/topside-gtk` **0.12.0**, alias `dev-main` → `0.12.x-dev` |
 | PHP | `~8.4.27\|\|^8.5.12` |
 | Namespace | `Jovian\UIToolkits\GTK\` → `src/` |
 | Provider | `Providers\GTKServiceProvider` (`extra.venusian.providers`) |
@@ -37,28 +37,36 @@ Split components only.[^composer]
 
 | Package | Why |
 |---|---|
-| `ext-gtk` ^0.11.3 | the GTK bindings every call in `GTKWindowingAPI` goes to |
-| `venusian-surface/contracts` ^0.11.6 | a `venusian/topside` component: the windowing and drawing contracts, value objects and states |
-| `venusian-surface/drawing` ^0.11.6 | a `venusian/topside` component: `PixelSurface`, `ShaderSurface` |
-| `venusian-surface/toolkits` ^0.11.6 | a `venusian/topside` component: `ToolkitAPI`, `ToolkitLibraryConnectionBridge`, `Kit`, `ToolkitMailbox` |
-| `venusian-surface/windowing` ^0.11.6 | a `venusian/topside` component: the base classes the bridge, its API, its windows and any sleeper extend |
-| `venusian-voyager/contracts` ^0.11.2 | a `venusian/framework` component: `FrameworkCore`, `LoopResource` |
-| `venusian-voyager/nuts-and-bolts` ^0.11.2 | a `venusian/framework` component: `ServiceProvider`, `device_os_family()` |
+| `ext-gtk` ^0.12.0 | the GTK bindings every call in `GTKWindowingAPI` goes to |
+| `ext-mbstring` | Unicode text from key events |
+| `venusian-surface/input` ^0.12.0 | input driver registration and input events |
+| `venusian-surface/contracts` ^0.12.0 | a `venusian/topside` component: the windowing and drawing contracts, value objects and states |
+| `venusian-surface/drawing` ^0.12.0 | a `venusian/topside` component: `PixelSurface`, `ShaderSurface` |
+| `venusian-surface/media` ^0.12.0 | a `venusian/topside` component: `Player`, `MediaPlayerManager` |
+| `venusian-surface/toolkits` ^0.12.0 | a `venusian/topside` component: `ToolkitAPI`, `ToolkitLibraryConnectionBridge`, `Kit`, `ToolkitMailbox` |
+| `venusian-surface/windowing` ^0.12.0 | a `venusian/topside` component: the base classes the bridge, its API, its windows and any sleeper extend |
+| `venusian-voyager/contracts` ^0.12.0 | a `venusian/framework` component: `FrameworkCore`, `LoopResource` |
+| `venusian-voyager/nuts-and-bolts` ^0.12.0 | a `venusian/framework` component: `ServiceProvider`, `device_os_family()` |
 
-The `venusian-surface/*` floor is 0.11.6: the components published before it hold other classes under the same names.
+The `venusian-surface/*` and `venusian-voyager/*` floor is 0.12.0, the line this package is promoted with.
 
 # Classes
 
 | Class | Role |
 |---|---|
 | `Windowing\GTKWindowBridge` | extends `Surface\Windowing\WindowingLibraryConnectionBridge`; `bringOnline()` / `takeOffline()` |
-| `Windowing\GTKWindowingAPI` | extends `Surface\Windowing\WindowingAPI`; the only class that calls GTK |
+| `Windowing\GTKWindowingAPI` | extends `Surface\Windowing\WindowingAPI`; windowing and main-context calls |
 | `Toolkits\GTKToolkitBridge` | extends `Surface\Toolkits\ToolkitLibraryConnectionBridge`; alias `toolkit-bridge:gtk` |
 | `Toolkits\GTKToolkitAPI` | extends `Surface\Toolkits\ToolkitAPI`; native toolkit calls separate from windowing |
 | `Providers\GTKServiceProvider` | merges and publishes the config, binds the bridges |
 | `Exceptions\GTKWindowingException` | `noDisplay()` factory; the bridge does not throw it |
 | `Actions\macOS\RemoveDockIcon` | takes the process out of the Dock on a Mac with ext-appkit loaded |
 | `Drawing\PicturePixels` | shows a painter's pixels as a memory texture on a `GtkPicture`, for the canvas and a window staged for a pixel surface; on GTK 4.16 and newer each texture is built over the last with the changed rectangles as its update region |
+| `UI\GTKVideo` | a `GtkVideo`, with GTK's controls, or a `GtkPicture` of the stream without; laid over an empty box that holds it at 320 by 180 until its style or container gives it a size |
+| `UI\GTKAudio` | a `GtkMediaControls`, hidden without controls |
+| `UI\Concerns\PlaysWithMediaFile` | what the two share: a `GtkMediaFile` for each source. A stream is muted before it is given its volume, GTK's controls putting a muted stream's volume at 0. |
+| `UI\GTKPlayerVideo`, `UI\GTKPlayerAudio` | the same widgets played by the driver `config.media.player` names, with a row of the package's own controls: GTK's take only a stream of GTK's. The pictures go through `PicturePixels` |
+| `UI\Concerns\PlaysWithMediaPlayer` | what those two share: a `Surface\Media\Player` of their own, turned every 16 ms from a GLib timer while it plays, and for a second after it was last asked for or showed something. Its mail goes to the widget, not the application |
 | `Windowing\GTKWindow` | a window staged for a pixel surface holds a `GtkPicture` as its child, is measured by it, states `ARGB8888` and answers `OutputsPixels::output()` through `PicturePixels` |
 
 `GTKWindowingAPI`:[^api]
@@ -73,15 +81,15 @@ The `venusian-surface/*` floor is 0.11.6: the components published before it hol
 
 # Config
 
-`config/gtk.php` is an empty array, merged under `windowing.libraries.gtk` and `ui-toolkits.libraries.gtk`: GTK takes nothing to come online. Publish tag `surface-config`.
+`config/gtk.php` is merged under `windowing.libraries.gtk` and `ui-toolkits.libraries.gtk`. `color_scheme`: `auto`, `light` or `dark`. `media` (`GTK_MEDIA_LIBRARY`; `GTK_MEDIA` is a variable GTK reads itself): `gtk` plays the media widgets with GTK's media module, `player` with the driver `config.media.player` names, `auto` with GTK's where it has one and the player where it does not (Homebrew's GTK has none). `GTKToolkitBridge::primitiveFor()` chooses when a widget is asked for, since GTK has to be initialised to say. Publish tag `surface-config`.
 
 # Errors
 
-The bridge throws nothing of its own: `bringOnline()` and `takeOffline()` answer `bool`.[^bridge] A `false` is logged as a warning through the application's `log` service; what each one carries: [connecting](/connecting.md).
+The bridge throws nothing of its own: `bringOnline()` and `takeOffline()` answer `bool`.[^bridge] A `false` is logged as a warning through the application's `log` service; what each one carries: [connecting](connecting.md).
 
 # Related
 
-* [connecting](/connecting.md) · [testing](/runbooks/testing.md)
+* [connecting](connecting.md) · [testing](runbooks/testing.md)
 
 [^composer]: Package manifest
 [^bridge]: GTKWindowBridge

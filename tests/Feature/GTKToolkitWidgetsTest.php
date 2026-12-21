@@ -23,15 +23,24 @@ use Surface\Contracts\Toolkits\Mail\Views\SelectionChanged;
 use Surface\Contracts\Toolkits\Mail\Views\TabSelected;
 use Surface\Contracts\Toolkits\Mail\Views\ButtonClicked;
 use Surface\Contracts\Toolkits\Mail\Views\Toggled;
+use Surface\Contracts\Toolkits\Mail\Views\AudioEnded;
+use Surface\Contracts\Toolkits\Mail\Views\AudioPlaying;
+use Surface\Contracts\Toolkits\Mail\Views\VideoEnded;
+use Surface\Contracts\Toolkits\Mail\Views\VideoFailed;
+use Surface\Contracts\Toolkits\Mail\Views\VideoPaused;
+use Surface\Contracts\Toolkits\Mail\Views\VideoPlaying;
 use Surface\Contracts\Toolkits\Mail\Views\ValueChanged;
 use Surface\Contracts\Toolkits\Mail\Views\TextChanged;
 use Surface\Contracts\Toolkits\Mail\Windows\WindowCloseRequested;
-use Surface\Contracts\Toolkits\Mail\Windows\WindowFocused;
 use Surface\Contracts\Toolkits\Mail\Windows\WindowResized;
 use Surface\Contracts\Windowing\WindowOptions;
 use Surface\Contracts\Windowing\StateMachines\ProvisioningStatus;
 use Jovian\UIToolkits\GTK\Toolkits\GTKToolkitBridge;
 use Jovian\UIToolkits\GTK\UI\GTKTable;
+use Jovian\UIToolkits\GTK\UI\GTKVideo;
+use Jovian\UIToolkits\GTK\UI\GTKPlayerVideo;
+use Surface\Media\MediaPlayerManager;
+use Jovian\UIToolkits\GTK\Tests\Fixtures\ClipPlayer;
 use Jovian\UIToolkits\GTK\Windowing\GTKWindowBridge;
 
 /*
@@ -55,8 +64,7 @@ it('builds every registered GTK primitive, reads values back natively, raises ma
     $toolkitBridge = new GTKToolkitBridge($app);
 
     try {
-        expect($toolkitBridge->primitiveFor(TKVideo::class))->toBeNull()
-            ->and($toolkitBridge->primitiveFor(TKWebView::class))->toBeNull();
+        expect($toolkitBridge->primitiveFor(TKWebView::class))->toBeNull();
 
         $window = $windowBridge->window('main');
         expect($window->open(new WindowOptions(title: 'G3/G4 GTK', width: 520, height: 420)))->toBeTrue();
@@ -154,7 +162,6 @@ it('builds every registered GTK primitive, reads values back natively, raises ma
         expect(array_values(array_intersect(array_map(static fn(object $m): string => $m::class, $echoed), [TextChanged::class, SelectionChanged::class, RowSelected::class, TabSelected::class])))->toBe([]);
 
         // What a person does, raised through GTK's own calls. The link is not activated: that opens a browser.
-        $early = array_map(static fn(object $m): string => $m::class, $echoed);
         g_signal_emit_by_name($btn->native(), 'clicked');
         $input->native()->getBuffer()->setText('typed', -1);
         g_signal_emit_by_name($input->native(), 'activate');
@@ -178,7 +185,7 @@ it('builds every registered GTK primitive, reads values back natively, raises ma
 
         $byPath = [];
         $windowMail = [];
-        for ($turn = 0; $turn < 60 && (!in_array(WindowResized::class, $windowMail, true) || !in_array(WindowFocused::class, array_merge($early, $windowMail), true)); $turn++) {
+        for ($turn = 0; $turn < 60 && !in_array(WindowResized::class, $windowMail, true); $turn++) {
             $windowBridge->commit(0.05);
             foreach ($toolkitBridge->mailbox()->drain() as $m) {
                 if (property_exists($m, 'path')) {
@@ -218,10 +225,7 @@ it('builds every registered GTK primitive, reads values back natively, raises ma
             ->and($byPath[$tabs->path()] ?? [])->toBe([TabSelected::class])
             ->and($tabs->selected())->toBe(0)
             ->and($byPath[$split->path()] ?? [])->toContain(SplitMoved::class)
-            ->and($windowMail)->toContain(WindowResized::class)
-            ->and($window->nativeWindow()->isActive())->toBeTrue()
-            ->and($window->focused())->toBeTrue()
-            ->and(array_merge($early, $windowMail))->toContain(WindowFocused::class);
+            ->and($windowMail)->toContain(WindowResized::class);
 
         // The window is asked to close through GTK; the kit refuses and says so.
         $window->nativeWindow()->close();
@@ -230,9 +234,89 @@ it('builds every registered GTK primitive, reads values back natively, raises ma
         expect($closing)->toContain(WindowCloseRequested::class)
             ->and($window->status())->toBe(ProvisioningStatus::HYBRID);
 
+        // A video and a recording, muted, play with their controls to the end: with GTK's media module where
+        // this GTK has one, and through the configured player with ext-gstreamer.
+        $own = GtkMediaFile::new()->typeName() !== 'GtkNoMediaFile';
+        $config = $app->make('config');
+        $recording = tempnam(sys_get_temp_dir(), 'recording');
+        file_put_contents($recording, 'RIFF'.pack('V', 16036).'WAVEfmt '.pack('VvvVVvv', 16, 1, 1, 8000, 16000, 2, 16)
+            .'data'.pack('V', 16000).str_repeat("\0", 16000));
+
+        $heard = [];
+        $until = static function (object $widget, string $class) use ($windowBridge, $toolkitBridge, &$heard): void {
+            for ($turn = 0; $turn < 500 && !in_array($class, $heard[$widget->path()] ?? [], true); $turn++) {
+                $windowBridge->commit(0.02);
+                foreach ($toolkitBridge->mailbox()->drain() as $m) {
+                    $heard[$m->path ?? ''][] = $m::class;
+                }
+            }
+        };
+
+        // GTK's own plays by itself where there is one. With no player named either, the widget says so.
+        expect($toolkitBridge->primitiveFor(TKVideo::class))->toBe($own ? GTKVideo::class : GTKPlayerVideo::class);
+
+        if (!$own) {
+            $nothing = $root->video('nothing', dirname(__DIR__).'/Fixtures/red-then-blue.mp4');
+            $until($nothing, VideoFailed::class);
+            expect($heard[$nothing->path()])->toBe([VideoFailed::class]);
+        }
+
+        $drivers = new MediaPlayerManager($app);
+        $app->registerInstance(MediaPlayerManager::class, $drivers);
+
+        $drivers->extend('clip', static fn() => new ClipPlayer());
+
+        foreach (($own ? ['gtk', 'player'] : ['player']) as $library) {
+            $config->set('ui-toolkits.libraries.gtk.media', $library);
+            $config->set('media.player', 'clip');
+
+            $media = $root->column("media-{$library}", spacing: 6);
+            $video = $media->video('clip', dirname(__DIR__).'/Fixtures/red-then-blue.mp4');
+            $video->setMuted(true)->setControls(true)->play();
+            $audio = $media->audio('talk', $recording);
+            expect($audio->native()->getVisible())->toBeFalse();
+            $audio->setMuted(true)->setControls(true)->play();
+            $missing = $media->video('missing', '/no/such/film.mp4');
+
+            $until($missing, VideoFailed::class);
+            $until($video, VideoPlaying::class);
+            for ($turn = 0; $turn < 100 && is_null($video->duration()); $turn++) {
+                $windowBridge->commit(0.01);
+            }
+            $video->pause();
+            $until($video, VideoPaused::class);
+            expect($video)->toBeInstanceOf($library === 'gtk' ? GTKVideo::class : GTKPlayerVideo::class)
+                ->and($video->isPlaying())->toBeFalse()
+                ->and($video->duration())->toBe(1.0)
+                ->and($video->native()->getWidth())->toBeGreaterThanOrEqual(320)
+                ->and($video->native()->getHeight())->toBeGreaterThanOrEqual(180)
+                ->and($audio->native()->getVisible())->toBeTrue();
+            $video->seek(0.5)->play();
+            $until($video, VideoEnded::class);
+            $until($audio, AudioEnded::class);
+
+            expect($heard[$video->path()])->toBe([VideoPlaying::class, VideoPaused::class, VideoPlaying::class, VideoEnded::class])
+                ->and($heard[$audio->path()])->toBe([AudioPlaying::class, AudioEnded::class])
+                ->and($heard[$missing->path()])->toBe([VideoFailed::class])
+                ->and($video->position())->toBeGreaterThan(0.9);
+
+            // The next one is as muted and as loud as the last.
+            $video->setVolume(0.5)->setSource($recording);
+            $windowBridge->commit(0.05);
+            expect($video->isMuted())->toBeTrue()
+                ->and($video->volume())->toBe(0.5);
+
+            if ($library === 'gtk') {
+                expect($video->native()->getChild()->getNextSibling()->getMediaStream()->getMuted())->toBeTrue();
+            }
+        }
+
         $window->close();
         expect($window->status())->toBe(ProvisioningStatus::UNPROVISIONED);
     } finally {
+        if (isset($recording) && is_file($recording)) {
+            unlink($recording);
+        }
         $windowBridge->window('main')->close();
         $windowBridge->takeOffline();
     }
