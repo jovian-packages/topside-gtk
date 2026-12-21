@@ -115,9 +115,9 @@ jobs:
             echo "ext-$ext $version", PHP_EOL;
           }'
 
-      - name: Install Composer dependencies
+      - name: Install dependencies and verify PSR-4 paths
         if: steps.lookup.outputs.reuse != 'true'
-        run: composer update --prefer-stable --no-interaction --no-progress
+        run: composer update --prefer-stable --no-interaction --no-progress --optimize-autoloader --strict-psr-autoloader
 
       - name: Run GTK windows and widgets on a virtual display
         if: steps.lookup.outputs.reuse != 'true'
