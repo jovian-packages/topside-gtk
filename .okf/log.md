@@ -2,6 +2,8 @@
 
 ## 2026-12-21
 
+* Moved widgets and menus under `src/Toolkits/` with explicit PSR-4 mappings. The paths now change even on case-insensitive filesystems. Public class names and widget behaviour stay the same.
+
 * GTK tests now run file by file. A test-only player decodes local fixtures through ext-gstreamer and supplies video frames to the GTK widgets. CI also requires GTK's own media module. On macOS PHP 8.4 NTS all 30 tests passed with 316 assertions. The four window-free files passed on PHP 8.5 and 8.6 NTS too. See [testing](runbooks/testing.md).
 * **0.12.0**: promoted with venusian/topside and venusian/framework 0.12. Requires `ext-gtk`, `venusian-surface/*` and `venusian-voyager/*` at ^0.12.0; Pest 5; CI clones the 0.12.x branches. The commit-wait timing test is gone and the sleeper tests assert that the pipe, not the guard timer, ends the loop's wait. `Feature/GTKToolkitWidgetsTest` no longer asserts window focus, which the window manager grants only when no earlier window had it. [overview](/overview.md)
 

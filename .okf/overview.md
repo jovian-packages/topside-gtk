@@ -28,6 +28,7 @@ sources:
 | Composer | `jovian/topside-gtk` **0.12.0**, alias `dev-main` → `0.12.x-dev` |
 | PHP | `~8.4.27\|\|^8.5.12` |
 | Namespace | `Jovian\UIToolkits\GTK\` → `src/` |
+| Widget and menu paths | The existing `UI` and `Menus` namespaces map to `src/Toolkits/UI/` and `src/Toolkits/Menus/` through Composer. |
 | Provider | `Providers\GTKServiceProvider` (`extra.venusian.providers`) |
 | Container | `GTKWindowBridge` singleton (`window-bridge:gtk`), `GTKToolkitBridge` singleton (`toolkit-bridge:gtk`) |
 
