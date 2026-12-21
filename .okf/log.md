@@ -2,6 +2,8 @@
 
 ## 2026-12-21
 
+* Restored `src/UI/` and `src/Menus/` after the intermediate move. The uppercase `GTK` filenames now match their class declarations under the original PSR-4 mapping.
+
 * Moved widgets and menus under `src/Toolkits/` with explicit PSR-4 mappings. The paths now change even on case-insensitive filesystems. Public class names and widget behaviour stay the same.
 
 * GTK tests now run file by file. A test-only player decodes local fixtures through ext-gstreamer and supplies video frames to the GTK widgets. CI also requires GTK's own media module. On macOS PHP 8.4 NTS all 30 tests passed with 316 assertions. The four window-free files passed on PHP 8.5 and 8.6 NTS too. See [testing](runbooks/testing.md).

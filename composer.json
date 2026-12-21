@@ -48,9 +48,7 @@
     },
     "autoload": {
         "psr-4": {
-            "Jovian\\UIToolkits\\GTK\\": "src/",
-            "Jovian\\UIToolkits\\GTK\\Menus\\": "src/Toolkits/Menus/",
-            "Jovian\\UIToolkits\\GTK\\UI\\": "src/Toolkits/UI/"
+            "Jovian\\UIToolkits\\GTK\\": "src/"
         }
     },
     "autoload-dev": {
