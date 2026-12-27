@@ -5,7 +5,7 @@ description: GTK4 connection for venusian/topside 0.12 — identity, requires, c
 resource: composer.json
 tags: [gtk, gtk4, toolkit, package]
 status: draft
-generated: { by: claude-fable/5.2, at: 2026-12-09T22:25:00Z }
+generated: { by: claude-fable/5.2, at: 2026-12-24T16:00:00Z }
 sources:
   - id: composer
     resource: composer.json
@@ -25,7 +25,7 @@ sources:
 
 | Field | Value |
 |---|---|
-| Composer | `jovian/topside-gtk` **0.12.0**, alias `dev-main` → `0.12.x-dev` |
+| Composer | `jovian/topside-gtk` **0.12.1**, alias `dev-main` → `0.12.x-dev` |
 | PHP | `~8.4.27\|\|^8.5.12` |
 | Namespace | `Jovian\UIToolkits\GTK\` → `src/` |
 | Provider | `Providers\GTKServiceProvider` (`extra.venusian.providers`) |
@@ -37,7 +37,7 @@ Split components only.[^composer]
 
 | Package | Why |
 |---|---|
-| `ext-gtk` ^0.12.0 | the GTK bindings every call in `GTKWindowingAPI` goes to |
+| `ext-gtk` ^0.12.1 | the GTK bindings every call in `GTKWindowingAPI` goes to |
 | `ext-mbstring` | Unicode text from key events |
 | `venusian-surface/input` ^0.12.0 | input driver registration and input events |
 | `venusian-surface/contracts` ^0.12.0 | a `venusian/topside` component: the windowing and drawing contracts, value objects and states |
@@ -58,6 +58,8 @@ The `venusian-surface/*` and `venusian-voyager/*` floor is 0.12.0, the line this
 | `Windowing\GTKWindowingAPI` | extends `Surface\Windowing\WindowingAPI`; windowing and main-context calls |
 | `Toolkits\GTKToolkitBridge` | extends `Surface\Toolkits\ToolkitLibraryConnectionBridge`; alias `toolkit-bridge:gtk` |
 | `Toolkits\GTKToolkitAPI` | extends `Surface\Toolkits\ToolkitAPI`; native toolkit calls separate from windowing |
+| `Toolkits\WidgetHolder`, `Toolkits\HeldSize` | a box with a `GtkCustomLayout` that stands for a widget with an aspect ratio or a most size among its parent's children, and the lengths it answers GTK with: a height for a width, inside the pass that lays the page out |
+| `UI\Concerns\HoldsChildren` | how every container has its children's widgets, each its own or its holder, and swaps one for the other in place |
 | `Providers\GTKServiceProvider` | merges and publishes the config, binds the bridges |
 | `Exceptions\GTKWindowingException` | `noDisplay()` factory; the bridge does not throw it |
 | `Actions\macOS\RemoveDockIcon` | takes the process out of the Dock on a Mac with ext-appkit loaded |

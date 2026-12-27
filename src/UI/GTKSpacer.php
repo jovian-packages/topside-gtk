@@ -18,8 +18,7 @@ class GTKSpacer extends TKSpacer
     protected function bootstrapNative(): void
     {
         $this->widget = GtkBox::new(GtkOrientation::HORIZONTAL, 0);
-        $this->widget->setHexpand(true);
-        $this->widget->setVexpand(true);
+        // Placed as it is attached: along a row it takes spare width, down a column spare height.
     }
 
     protected function applyVisible(bool $visible): void

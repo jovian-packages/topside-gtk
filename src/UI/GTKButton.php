@@ -2,20 +2,61 @@
 
 namespace Jovian\UIToolkits\GTK\UI;
 
+use GtkBox;
+use GtkAlign;
+use GtkImage;
+use GtkLabel;
+use GtkOrientation;
 use Surface\Toolkits\UI\TKButton;
+use Surface\Contracts\Toolkits\UI\ButtonStyle;
+use Surface\Contracts\Toolkits\UI\IconPosition;
+use Jovian\UIToolkits\GTK\Toolkits\GTKToolkitAPI;
 
+/**
+ * A GtkButton whose child is a row of the button's own: its icon, when it has one, beside its
+ * label. A borderless or link button drops GTK's frame, background and padding, so it is its
+ * label and icon alone over whatever its style gives it.
+ */
 class GTKButton extends TKButton
 {
     protected \GtkButton $widget;
+
+    protected GtkBox $content;
+
+    protected GtkLabel $text;
+
+    protected ?GtkImage $image = null;
+
+    /** The CSS class that draws the style in force, while it is not GTK's own push button. */
+    protected ?string $styleClass = null;
 
     public function native(): \GtkButton
     {
         return $this->widget;
     }
 
+    /** The label inside the button, which the button's text alignment is set on. */
+    public function textWidget(): GtkLabel
+    {
+        return $this->text;
+    }
+
+    /** The row inside the button, which is placed at the side the button's text is aligned to. */
+    public function contentWidget(): GtkBox
+    {
+        return $this->content;
+    }
+
     protected function bootstrapNative(): void
     {
-        $this->widget = \GtkButton::newWithLabel($this->label);
+        $this->widget = \GtkButton::new();
+        $this->content = GtkBox::new(GtkOrientation::HORIZONTAL, 6);
+        $this->content->setHalign(GtkAlign::CENTER);
+        $this->text = GtkLabel::new($this->label);
+        $this->text->setVisible($this->label !== '');
+        $this->content->append($this->text);
+        $this->widget->setChild($this->content);
+
         g_signal_connect($this->widget, 'clicked', function (): void {
             $this->clicked();
         });
@@ -23,7 +64,49 @@ class GTKButton extends TKButton
 
     protected function applyLabel(string $label): void
     {
-        $this->widget->setLabel($label);
+        $this->text->setText($label);
+        $this->text->setVisible($label !== '');
+    }
+
+    protected function applyButtonStyle(ButtonStyle $style): void
+    {
+        if (!is_null($this->styleClass)) {
+            $this->widget->removeCssClass($this->styleClass);
+            $this->styleClass = null;
+        }
+        $this->widget->removeCssClass('flat');
+        $this->widget->removeCssClass('circular');
+
+        $api = $this->kit->api();
+        if ($style === ButtonStyle::HELP) {
+            $this->widget->addCssClass('circular');
+        } elseif ($style !== ButtonStyle::PUSH && $api instanceof GTKToolkitAPI) {
+            $this->widget->addCssClass('flat');
+            $this->styleClass = $api->cssClass('padding: 0; min-height: 0; min-width: 0; border: none; box-shadow: none; outline-offset: 2px;');
+            $this->widget->addCssClass($this->styleClass);
+        }
+    }
+
+    protected function applyIcon(?string $symbol, ?string $file, IconPosition $position): void
+    {
+        if (!is_null($this->image)) {
+            $this->content->remove($this->image);
+            $this->image = null;
+        }
+
+        if (!is_null($file) || !is_null($symbol)) {
+            $this->image = GtkImage::newFromIconName(is_null($file) ? $symbol : null);
+            if (!is_null($file)) {
+                $this->image->setFromFile($file);
+            }
+            $this->image->setPixelSize(16);
+
+            if ($position === IconPosition::TRAILING) {
+                $this->content->append($this->image);
+            } else {
+                $this->content->prepend($this->image);
+            }
+        }
     }
 
     protected function applyVisible(bool $visible): void

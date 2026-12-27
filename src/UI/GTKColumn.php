@@ -3,14 +3,17 @@
 namespace Jovian\UIToolkits\GTK\UI;
 
 use GtkBox;
-use GtkWidget;
 use GtkOrientation;
 use Surface\Toolkits\UI\TKColumn;
 use Surface\Toolkits\UI\TKPrimitive;
 use Surface\Contracts\Toolkits\UI\Insets;
+use Surface\Contracts\Toolkits\UI\Justify;
+use Jovian\UIToolkits\GTK\UI\Concerns\PacksChildren;
 
 class GTKColumn extends TKColumn
 {
+    use PacksChildren;
+
     protected GtkBox $widget;
 
     public function native(): GtkBox
@@ -18,10 +21,15 @@ class GTKColumn extends TKColumn
         return $this->widget;
     }
 
+    protected function box(): GtkBox
+    {
+        return $this->widget;
+    }
+
     protected function bootstrapNative(): void
     {
-        $this->widget = GtkBox::new(GtkOrientation::VERTICAL, $this->spacing);
-        $this->applyPadding($this->padding);
+        $this->widget = $this->makeBox(GtkOrientation::VERTICAL, $this->spacing);
+        $this->packPadding($this->padding);
     }
 
     protected function applySpacing(int $spacing): void
@@ -31,10 +39,12 @@ class GTKColumn extends TKColumn
 
     protected function applyPadding(Insets $padding): void
     {
-        $this->widget->setMarginTop($padding->top);
-        $this->widget->setMarginEnd($padding->right);
-        $this->widget->setMarginBottom($padding->bottom);
-        $this->widget->setMarginStart($padding->left);
+        $this->packPadding($padding);
+    }
+
+    protected function applyJustify(Justify $justify): void
+    {
+        $this->packJustify($justify, true);
     }
 
     protected function applyVisible(bool $visible): void
@@ -49,30 +59,17 @@ class GTKColumn extends TKColumn
 
     protected function attachChildNative(TKPrimitive $child): void
     {
-        $native = $child->native();
-        if ($native instanceof GtkWidget) {
-            $this->widget->append($native);
-        }
+        $this->packChild($child);
     }
 
     protected function detachChildNative(TKPrimitive $child): void
     {
-        $native = $child->native();
-        if ($native instanceof GtkWidget) {
-            $this->widget->remove($native);
-        }
+        $this->unpackChild($child);
     }
 
     protected function reorderChildNative(TKPrimitive $child, int $index): void
     {
-        $ordered = array_values($this->children);
-        $native = $child->native();
-        if (!$native instanceof GtkWidget) {
-            return;
-        }
-
-        $previous = $index > 0 ? $ordered[$index - 1]->native() : null;
-        $this->widget->reorderChildAfter($native, $previous instanceof GtkWidget ? $previous : null);
+        $this->repackChild($child, $index, array_values($this->children));
     }
 
     protected function destroyNative(): void

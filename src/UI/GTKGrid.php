@@ -4,9 +4,12 @@ namespace Jovian\UIToolkits\GTK\UI;
 
 use Surface\Toolkits\UI\TKGrid;
 use Surface\Toolkits\UI\TKPrimitive;
+use Jovian\UIToolkits\GTK\UI\Concerns\HoldsChildren;
 
 class GTKGrid extends TKGrid
 {
+    use HoldsChildren;
+
     protected \GtkGrid $widget;
 
     public function native(): \GtkGrid { return $this->widget; }
@@ -28,9 +31,9 @@ class GTKGrid extends TKGrid
 
     protected function attachChildNative(TKPrimitive $child): void
     {
-        $native = $child->native();
+        $native = $this->widgetOf($child);
         if ($native instanceof \GtkWidget) {
-            $index = count($this->children) - 1;
+            $index = (int) array_search($child, array_values($this->children), true);
             $col = $index % $this->columns;
             $row = intdiv($index, $this->columns);
             $this->widget->attach($native, $col, $row, 1, 1);
@@ -39,7 +42,7 @@ class GTKGrid extends TKGrid
 
     protected function detachChildNative(TKPrimitive $child): void
     {
-        $native = $child->native();
+        $native = $this->widgetOf($child);
         if ($native instanceof \GtkWidget) {
             $this->widget->remove($native);
         }
@@ -47,8 +50,13 @@ class GTKGrid extends TKGrid
 
     protected function reorderChildNative(TKPrimitive $child, int $index): void
     {
-        $this->detachChildNative($child);
-        $this->attachChildNative($child);
+        // Every child between the two places moves over by a cell.
+        foreach ($this->children as $moved) {
+            $this->detachChildNative($moved);
+        }
+        foreach ($this->children as $moved) {
+            $this->attachChildNative($moved);
+        }
     }
 
     protected function destroyNative(): void { $this->widget->hide(); }

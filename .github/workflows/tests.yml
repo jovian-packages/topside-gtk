@@ -12,28 +12,25 @@ concurrency:
 
 permissions:
   contents: read
-  actions: read
 
 jobs:
-  tests:
+  verify:
+    name: Check the development branch result
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
-    strategy:
-      fail-fast: false
-      matrix:
-        php: ['8.4', '8.5', '8.6']
-
-    name: PHP ${{ matrix.php }}
+    timeout-minutes: 5
+    permissions:
+      actions: read
+    outputs:
+      reuse: ${{ steps.lookup.outputs.reuse }}
     steps:
-      # Keep the release check inside the three Ubuntu jobs.
-      - name: Check the development branch result
-        id: lookup
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+      - id: lookup
         env:
           GH_TOKEN: ${{ github.token }}
           DEVELOPMENT_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
           if [[ -z "$DEVELOPMENT_BRANCH" || "$DEVELOPMENT_BRANCH" == main ]]; then
-            echo "No separate development branch. Running the matrix."
+            echo "No separate development branch. Running the jobs."
             exit 0
           fi
 
@@ -45,95 +42,75 @@ jobs:
               echo "reuse=true" >> "$GITHUB_OUTPUT"
               echo "Reusing [successful tests]($url) for \`$GITHUB_SHA\`." >> "$GITHUB_STEP_SUMMARY"
             else
-              echo "No successful development run for $GITHUB_SHA. Running the matrix."
+              echo "No successful development run for $GITHUB_SHA. Running the jobs."
             fi
           else
-            echo "::warning::Could not verify the development run. Running the matrix."
+            echo "::warning::Could not verify the development run. Running the jobs."
           fi
 
+  # One job per system, with every PHP inside it.
+  #
+  # Where Sequoia runs is a repository or organization variable holding a runner label:
+  #   RUNNER_MACOS_15
+  # Unset, it runs on GitHub's own runner. Pull requests always stay there. PIE builds the
+  # extensions, which come from their releases.
+  sequoia:
+    name: Sequoia
+    needs: verify
+    # Branches, pull requests and manual runs skip verification and still run every job.
+    if: ${{ !cancelled() && needs.verify.outputs.reuse != 'true' }}
+    runs-on: ${{ github.event_name != 'pull_request' && vars.RUNNER_MACOS_15 || 'macos-15' }}
+    timeout-minutes: 120
+    steps:
       - uses: actions/checkout@v5
-        if: steps.lookup.outputs.reuse != 'true'
 
-      - uses: shivammathur/setup-php@v2
-        if: steps.lookup.outputs.reuse != 'true'
+      # What the modules are built from: the extensions' latest releases, and this machine's GTK.
+      - name: Name the modules
+        id: modules
+        run: |
+          export PATH="/opt/homebrew/bin:$PATH"
+          key=""
+          for ext in posi kqueue gstreamer appkit gtk; do
+            key+="$ext-$(curl -fsSL --retry 4 "https://repo.packagist.org/p2/php-io-extensions/$ext.json" | jq -r '[.packages[][].version][0]')-"
+          done
+          key+="GTK-$(brew list --versions gtk4 | awk '{print $2}')-GStreamer-$(brew list --versions gstreamer | awk '{print $2}')"
+          echo "key=$key" | tee -a "$GITHUB_OUTPUT"
+
+      - name: Restore the modules PIE built from them
+        uses: actions/cache@v5
         with:
-          php-version: ${{ matrix.php }}
-          extensions: dom, curl, libxml, mbstring, posix, sockets, zip
-          tools: composer
-          coverage: none
-        env:
-          update: true
+          path: ${{ runner.temp }}/cells/modules
+          key: modules-sequoia-${{ steps.modules.outputs.key }}-${{ hashFiles('.github/scripts/cells.sh') }}
 
-      - name: Check PHP and install GTK, media and display dependencies
-        if: steps.lookup.outputs.reuse != 'true'
-        env:
-          PHP_SERIES: ${{ matrix.php }}
+      - name: Run the suite on each PHP
+        run: bash .github/scripts/cells.sh "8.4:nts 8.4:zts 8.5:nts 8.5:zts 8.6:nts 8.6:zts"
+
+  # Ubuntu 24.04 on each CPU, in the release's own container, with every PHP and extension from apt.
+  noble:
+    name: Noble ${{ matrix.cpu.name }}
+    needs: verify
+    if: ${{ !cancelled() && needs.verify.outputs.reuse != 'true' }}
+    runs-on: ${{ matrix.cpu.runner }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        cpu:
+          - { name: Arm64, platform: linux/arm64, runner: ubuntu-24.04-arm }
+          - { name: x86, platform: linux/amd64, runner: ubuntu-24.04 }
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Run the suite on each PHP
         run: |
-          php -r 'if (PHP_MAJOR_VERSION.".".PHP_MINOR_VERSION !== getenv("PHP_SERIES")) {
-            fwrite(STDERR, "Unexpected PHP ".PHP_VERSION.PHP_EOL);
-            exit(1);
-          }'
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            build-essential pkg-config libgtk-4-dev libglib2.0-bin libgtk-4-media-gstreamer \
-            libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev gstreamer1.0-plugins-base \
-            gstreamer1.0-plugins-good gstreamer1.0-plugins-bad gstreamer1.0-libav \
-            xvfb xauth dbus-daemon libgl1-mesa-dri libglx-mesa0 libegl-mesa0 \
-            fonts-dejavu-core adwaita-icon-theme gsettings-desktop-schemas
-          pkg-config --atleast-version=4.12 gtk4
-          pkg-config --atleast-version=1.24.2 gstreamer-1.0
+          mkdir -p "$RUNNER_TEMP/cells"
+          docker run --rm --platform "${{ matrix.cpu.platform }}" \
+            -v "$GITHUB_WORKSPACE:/src:ro" -v "$RUNNER_TEMP/cells:/cells" \
+            ubuntu:noble bash /src/.github/scripts/linux-cells.sh "8.4 8.5 8.6"
 
-      - name: Build GTK and the test extensions for the selected PHP
-        if: steps.lookup.outputs.reuse != 'true'
+      - name: Report each PHP
+        if: ${{ !cancelled() }}
         run: |
-          ini="$RUNNER_TEMP/gtk-ini"
-          mkdir -p "$ini"
-          for ext in posi epoll gtk gstreamer; do
-            src="$RUNNER_TEMP/ext-$ext"
-            git clone --depth 1 --branch 0.12.x "https://github.com/php-io-extensions/$ext.git" "$src"
-            (
-              cd "$src"
-              phpize
-              ./configure "--enable-$ext"
-              make -j"$(nproc)"
-            )
-            test -s "$src/modules/$ext.so"
-            echo "extension=$src/modules/$ext.so" >> "$ini/99-gtk-tests.ini"
-          done
-          # Keep the normal CLI configuration and let child PHP processes inherit the modules.
-          echo "PHP_INI_SCAN_DIR=${PHP_INI_SCAN_DIR:-}:$ini" >> "$GITHUB_ENV"
-
-      - name: Verify native extensions before Composer
-        if: steps.lookup.outputs.reuse != 'true'
-        run: |
-          php -r 'foreach (["posi", "epoll", "gtk", "gstreamer"] as $ext) {
-            $version = phpversion($ext);
-            if (!$version || !str_starts_with($version, "0.12.")) {
-              fwrite(STDERR, "Expected ext-$ext 0.12.x, got ".($version ?: "missing").PHP_EOL);
-              exit(1);
-            }
-            echo "ext-$ext $version", PHP_EOL;
-          }'
-
-      - name: Install dependencies and verify PSR-4 paths
-        if: steps.lookup.outputs.reuse != 'true'
-        run: composer update --prefer-stable --no-interaction --no-progress --optimize-autoloader --strict-psr-autoloader
-
-      - name: Run GTK windows and widgets on a virtual display
-        if: steps.lookup.outputs.reuse != 'true'
-        env:
-          GDK_BACKEND: x11
-          GTK_A11Y: none
-          LIBGL_ALWAYS_SOFTWARE: "1"
-        run: |
-          # Require GTK's media backend as well as the PHP player extension.
-          dbus-run-session -- xvfb-run -a php -r 'if (!gtk_init_check() || GtkMediaFile::new()->typeName() === "GtkNoMediaFile") {
-            fwrite(STDERR, "GTK could not open X11 or load its media backend.".PHP_EOL);
-            exit(1);
-          }'
-
-          # Isolate each GtkApplication registration and its session bus.
-          for file in tests/Unit/*Test.php tests/Feature/*Test.php; do
-            dbus-run-session -- xvfb-run -a -s "-screen 0 1280x1024x24 -noreset" \
-              php -d memory_limit=128M vendor/bin/pest --ci --fail-on-skipped "$file"
-          done
+          if [[ -f "$RUNNER_TEMP/cells/summary.md" ]]; then
+            cat "$RUNNER_TEMP/cells/summary.md" >> "$GITHUB_STEP_SUMMARY"
+          fi

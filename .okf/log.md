@@ -1,5 +1,11 @@
 # jovian/topside-gtk Update Log
 
+## 2026-12-26
+* **CI** is three jobs with every PHP inside each: Sequoia, and Noble on Arm64 and x86. The code supports 32-bit systems, most of which run with no frontend, so CI does not run them. Extensions come from PIE on Sequoia and from apt on Noble. Sequoia loads ext-appkit, so the overlay and Dock paths run. The suite requires `venusian/topside` ^0.12.1. [testing](/runbooks/testing.md)
+
+## 2026-12-24
+* **0.12.1**: a shape and a most size are answered in GTK's own layout pass by `Toolkits\WidgetHolder`, and a transition is a CSS animation whose keyframes carry its start, so neither runs a timer. A shape that fills both ways takes its height from its width, as the other toolkits do. A scroll view reports the size it shows when it is laid out and resized as well as when it scrolls, and its content no longer holds the window open on an axis that does not scroll. A row or a column that holds a child filling along it takes the room along its axis, as one with a spacer does. A search field's icon is no longer a stop for the keyboard. A grid moves every child a reorder passes. A dropdown shows its options' icons, on the closed dropdown and in its list, through GTK's list item factories. Requires `ext-gtk` ^0.12.1. [overview](/overview.md)
+
 ## 2026-12-21
 
 * Restored `src/UI/` and `src/Menus/` after the intermediate move. The uppercase `GTK` filenames now match their class declarations under the original PSR-4 mapping.

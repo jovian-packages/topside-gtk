@@ -4,7 +4,7 @@ Build GTK 4 interfaces with [Venusian Topside](https://github.com/VenusianPHP/to
 
 ## Requirements
 
-- PHP `~8.4.27 || ^8.5.12` (including 8.6), mbstring and [ext-gtk](https://github.com/php-io-extensions/gtk) `^0.12.0`.
+- PHP `~8.4.27 || ^8.5.12` (including 8.6), mbstring and [ext-gtk](https://github.com/php-io-extensions/gtk) `^0.12.1`.
 - GTK 4.12 or newer and a graphical session.
 - A descriptor-backed event loop for GTK's sleeper. Use `ext-epoll` on Linux or `ext-kqueue` on macOS.
 
@@ -29,7 +29,7 @@ Verify the CLI module and install the driver in your Topside application once th
 
 ```bash
 php --ri gtk
-composer require jovian/topside-gtk:^0.12.0
+composer require jovian/topside-gtk:^0.12.1
 ```
 
 ## Use
@@ -76,6 +76,6 @@ On Ubuntu, `libgtk-4-media-gstreamer` provides GTK's native media backend. The p
 
 ## Testing
 
-The [runbook](.okf/runbooks/testing.md) lists the window-free checks and individual window tests. [CI](.github/workflows/tests.yml) uses Ubuntu 24.04 with Xvfb and a separate D-Bus session per test file on PHP 8.4, 8.5 and 8.6.
+The [runbook](.okf/runbooks/testing.md) lists the window-free checks and individual window tests. [CI](.github/workflows/tests.yml) runs PHP 8.4, 8.5 and 8.6, both NTS and ZTS, on macOS Sequoia and on Ubuntu 24.04 for x86 and Arm64. Ubuntu uses Xvfb and a separate D-Bus session per test file.
 
 See [SECURITY.md](SECURITY.md) for private reporting and [LICENSE](LICENSE) for the MIT license.

@@ -4,9 +4,12 @@ use Psr\Log\AbstractLogger;
 use Voyager\Config\Repository;
 use Voyager\Core\RenderedInstance;
 use Surface\NutsAndBolts\Color;
+use Surface\Contracts\Toolkits\UI\Alignment;
 use Surface\Contracts\Toolkits\UI\CollectionItem;
 use Surface\Contracts\Toolkits\UI\Corners;
+use Surface\Contracts\Toolkits\UI\Fill;
 use Surface\Contracts\Toolkits\UI\ListRow;
+use Surface\Contracts\Toolkits\UI\OptionIcon;
 use Surface\Contracts\Toolkits\UI\Size;
 use Surface\Contracts\Toolkits\UI\Style;
 use Surface\Contracts\Toolkits\UI\TableColumn;
@@ -133,7 +136,7 @@ it('builds every registered GTK primitive, reads values back natively, raises ma
 
         // Each widget's value, read back from GTK itself.
         expect($btn->native())->toBeInstanceOf(GtkButton::class)
-            ->and($btn->native()->getLabel())->toBe('Tap')
+            ->and($btn->textWidget()->getText())->toBe('Tap')
             ->and($input->native()->getBuffer()->getText())->toBe('updated')
             ->and($cb->native()->getLabel())->toBe('Accept')
             ->and($cb->native()->getActive())->toBeTrue()
@@ -226,6 +229,88 @@ it('builds every registered GTK primitive, reads values back natively, raises ma
             ->and($tabs->selected())->toBe(0)
             ->and($byPath[$split->path()] ?? [])->toContain(SplitMoved::class)
             ->and($windowMail)->toContain(WindowResized::class);
+
+        // A widget styled to a shape or a most size after its siblings are in stays in its place, and its
+        // size is right in the pass that lays it out, at each width the window is given.
+        $held = $root->column('held', spacing: 10);
+        $held->setStyle(Style::empty()->withFill(Fill::HORIZONTAL));
+        $above = $held->label('above', 'Above');
+        $picture = $held->overlay('picture');
+        $capped = $held->column('capped');
+        $capped->label('text', 'Capped');
+        $below = $held->label('below', 'Below');
+        // A row that sits at the start is as wide as its parent once something in it fills.
+        $line = $held->row('line');
+        $line->setStyle(Style::empty()->withAlign(Alignment::parse('start center')));
+        $line->slider('days', 0.0, 6.0, 6.0)->setStyle(Style::empty()->withFill(Fill::HORIZONTAL));
+        $picture->setStyle(Style::empty()->withFill(Fill::HORIZONTAL)->withAspectRatio(2.0)->withMaxSize(new Size(0, 260)));
+        $capped->setStyle(Style::empty()->withFill(Fill::HORIZONTAL)->withMaxSize(new Size(200, 0))->withAlign(Alignment::parse('center')));
+
+        $standing = $above->native()->getNextSibling();
+        expect($standing)->toBe($picture->native()->getParent())
+            ->and($standing->getNextSibling())->toBe($capped->native()->getParent())
+            ->and($standing->getNextSibling()->getNextSibling())->toBe($below->native());
+
+        foreach ([460, 600, 420] as $width) {
+            $window->nativeWindow()->setDefaultSize($width, 500);
+            for ($turn = 0; $turn < 60 && $window->nativeWindow()->getWidth() !== $width; $turn++) {
+                $windowBridge->commit(0.02);
+            }
+            $across = $held->native()->getWidth();
+            expect($window->nativeWindow()->getWidth())->toBe($width)
+                ->and($picture->native()->getWidth())->toBe($across)
+                ->and($picture->native()->getHeight())->toBe(min(260, (int) round($across / 2)))
+                ->and($line->native()->getWidth())->toBe($across)
+                ->and($capped->native()->getWidth())->toBe(200)
+                ->and($capped->native()->computeBounds($held->native(), $bounds))->toBeTrue()
+                ->and((int) $bounds->origin->x)->toBe(intdiv($across - 200, 2));
+        }
+
+        // Hidden, it takes no room: its holder goes with it.
+        $picture->hide();
+        expect($standing->getVisible())->toBeFalse();
+        $picture->show();
+        expect($standing->getVisible())->toBeTrue();
+
+        // Options carry icons, on the closed dropdown and on the rows of its list, where a tick is on the chosen one.
+        $sorted = $held->dropdown('sorted', ['Up', 'Down', 'Plain'], 0);
+        $sorted->setIcons([new OptionIcon('go-up-symbolic'), new OptionIcon('go-down-symbolic'), null])->setIconOnly(true);
+        $rows = static function (GtkWidget $in) use (&$rows): array {
+            $found = [];
+            for ($child = $in->getFirstChild(); !is_null($child); $child = $child->getNextSibling()) {
+                $text = $child->getNextSibling();
+                if ($child instanceof GtkImage && $text instanceof GtkLabel) {
+                    $found[] = [$child->getIconName(), $text->getText(), $text->getVisible(), $text->getNextSibling()?->getOpacity()];
+                }
+                $found = [...$found, ...$rows($child)];
+            }
+
+            return $found;
+        };
+        $windowBridge->commit(0.05);
+        expect($rows($sorted->native()))->toContain(['go-up-symbolic', 'Up', false, null]);
+
+        g_signal_emit_by_name($sorted->native(), 'activate');
+        for ($turn = 0; $turn < 60 && count($rows($sorted->native())) < 4; $turn++) {
+            $windowBridge->commit(0.02);
+        }
+        expect($rows($sorted->native()))->toContain(['go-up-symbolic', 'Up', true, 1.0])
+            ->toContain(['go-down-symbolic', 'Down', true, 0.0]);
+
+        $sorted->native()->setSelected(1);
+        $windowBridge->commit(0.05);
+        expect($sorted->selected())->toBe(1)
+            ->and($rows($sorted->native()))->toContain(['go-down-symbolic', 'Down', false, null])
+            ->toContain(['go-up-symbolic', 'Up', true, 0.0])
+            ->toContain(['go-down-symbolic', 'Down', true, 1.0]);
+
+        $sorted->setIcons([]);
+        $windowBridge->commit(0.05);
+        expect(array_filter($rows($sorted->native()), static fn (array $row): bool => $row[0] === 'go-down-symbolic'))->toBe([]);
+
+        $held->remove();
+        $windowBridge->commit(0.02);
+        $toolkitBridge->mailbox()->drain();
 
         // The window is asked to close through GTK; the kit refuses and says so.
         $window->nativeWindow()->close();

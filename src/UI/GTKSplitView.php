@@ -4,9 +4,12 @@ namespace Jovian\UIToolkits\GTK\UI;
 
 use Surface\Toolkits\UI\TKSplitView;
 use Surface\Toolkits\UI\TKPrimitive;
+use Jovian\UIToolkits\GTK\UI\Concerns\HoldsChildren;
 
 class GTKSplitView extends TKSplitView
 {
+    use HoldsChildren;
+
     protected \GtkPaned $widget;
 
     public function native(): \GtkPaned { return $this->widget; }
@@ -30,7 +33,7 @@ class GTKSplitView extends TKSplitView
 
     protected function attachChildNative(TKPrimitive $child): void
     {
-        $native = $child->native();
+        $native = $this->widgetOf($child);
         if (!$native instanceof \GtkWidget) { return; }
 
         if (is_null($this->widget->getStartChild())) {
@@ -42,7 +45,7 @@ class GTKSplitView extends TKSplitView
 
     protected function detachChildNative(TKPrimitive $child): void
     {
-        $native = $child->native();
+        $native = $this->widgetOf($child);
         if ($this->widget->getStartChild() === $native) {
             $this->widget->setStartChild(null);
         } elseif ($this->widget->getEndChild() === $native) {

@@ -4,9 +4,12 @@ namespace Jovian\UIToolkits\GTK\UI;
 
 use Surface\Toolkits\UI\TKTabView;
 use Surface\Toolkits\UI\TKPrimitive;
+use Jovian\UIToolkits\GTK\UI\Concerns\HoldsChildren;
 
 class GTKTabView extends TKTabView
 {
+    use HoldsChildren;
+
     protected \GtkNotebook $widget;
 
     public function native(): \GtkNotebook { return $this->widget; }
@@ -25,7 +28,7 @@ class GTKTabView extends TKTabView
     {
         $i = 0;
         foreach ($this->children as $child) {
-            $native = $child->native();
+            $native = $this->widgetOf($child);
             if ($native instanceof \GtkWidget && isset($titles[$i])) {
                 $this->widget->setTabLabelText($native, $titles[$i]);
             }
@@ -38,17 +41,17 @@ class GTKTabView extends TKTabView
 
     protected function attachChildNative(TKPrimitive $child): void
     {
-        $native = $child->native();
+        $native = $this->widgetOf($child);
         if ($native instanceof \GtkWidget) {
-            $index = count($this->children) - 1;
+            $index = (int) array_search($child, array_values($this->children), true);
             $title = $this->titles[$index] ?? $child->name();
-            $this->widget->appendPage($native, \GtkLabel::new($title));
+            $this->widget->insertPage($native, \GtkLabel::new($title), $index);
         }
     }
 
     protected function detachChildNative(TKPrimitive $child): void
     {
-        $native = $child->native();
+        $native = $this->widgetOf($child);
         if ($native instanceof \GtkWidget) {
             $page = $this->widget->pageNum($native);
             if ($page >= 0) {
@@ -59,8 +62,10 @@ class GTKTabView extends TKTabView
 
     protected function reorderChildNative(TKPrimitive $child, int $index): void
     {
+        $shown = $this->widget->getCurrentPage();
         $this->detachChildNative($child);
         $this->attachChildNative($child);
+        $this->widget->setCurrentPage($shown);
     }
 
     protected function destroyNative(): void { $this->widget->hide(); }

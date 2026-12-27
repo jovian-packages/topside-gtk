@@ -47,6 +47,13 @@ Discard the workbench after testing.
 
 # CI
 
-[tests.yml](../../.github/workflows/tests.yml) runs PHP 8.4, 8.5 and 8.6 on Ubuntu 24.04. Each job verifies the four native modules before Composer, then checks GTK's actual media backend under Xvfb. Each test file runs with a fresh D-Bus session and display. Skipped tests fail CI.
+[tests.yml](../../.github/workflows/tests.yml) has three jobs, each running PHP 8.4, 8.5 and 8.6 in NTS and ZTS. Each verifies the native modules before Composer, and runs every PHP and every file even after one fails. Skipped tests fail CI.
 
-On a push to main, each job looks for a successful default-branch push of this workflow at the exact commit. An inconclusive lookup runs fresh tests. Manual runs and pull requests run all tests. Tags do not start this workflow.
+| Job | Script | PHP | Extensions |
+|---|---|---|---|
+| Sequoia | [cells.sh](../../.github/scripts/cells.sh) | Homebrew, and `shivammathur/php` for ZTS | gtk, gstreamer, posi, kqueue and appkit, built by PIE 1.6 or later from their releases |
+| Noble Arm64, Noble x86 | [linux-cells.sh](../../.github/scripts/linux-cells.sh), in an `ubuntu:noble` container | packages.sury.org, and the php-io-extensions apt repository for ZTS | gtk, gstreamer, posi and epoll from the php-io-extensions apt repository |
+
+Noble checks GTK's actual media backend under Xvfb, and gives each test file a fresh D-Bus session and display. Homebrew's GTK has no media module, so Sequoia plays through the Topside player alone. Sequoia runs on the runner `RUNNER_MACOS_15` names, else on GitHub's `macos-15`, where pull requests always run.
+
+On a push to main, the workflow first looks for a successful default-branch push of this workflow at the exact commit. An inconclusive lookup runs fresh tests. Manual runs and pull requests run all tests. Tags do not start this workflow.

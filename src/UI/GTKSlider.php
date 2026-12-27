@@ -14,6 +14,8 @@ class GTKSlider extends TKSlider
     {
         $this->widget = \GtkScale::newWithRange(\GtkOrientation::HORIZONTAL, $this->min, $this->max, 1.0);
         $this->widget->setValue($this->value);
+        // A GtkScale asks for no more room than its knob; until a style gives it a width it is as long as other toolkits' sliders.
+        $this->widget->setSizeRequest(120, -1);
         g_signal_connect($this->widget, 'value-changed', function (): void {
             $this->changed($this->widget->getValue());
         });

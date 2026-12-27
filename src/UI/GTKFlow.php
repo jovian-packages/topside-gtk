@@ -4,9 +4,12 @@ namespace Jovian\UIToolkits\GTK\UI;
 
 use Surface\Toolkits\UI\TKFlow;
 use Surface\Toolkits\UI\TKPrimitive;
+use Jovian\UIToolkits\GTK\UI\Concerns\HoldsChildren;
 
 class GTKFlow extends TKFlow
 {
+    use HoldsChildren;
+
     protected \GtkFlowBox $widget;
 
     public function native(): \GtkFlowBox { return $this->widget; }
@@ -28,7 +31,7 @@ class GTKFlow extends TKFlow
 
     protected function attachChildNative(TKPrimitive $child): void
     {
-        $native = $child->native();
+        $native = $this->widgetOf($child);
         if ($native instanceof \GtkWidget) {
             $this->widget->append($native);
         }
@@ -36,7 +39,7 @@ class GTKFlow extends TKFlow
 
     protected function detachChildNative(TKPrimitive $child): void
     {
-        $native = $child->native();
+        $native = $this->widgetOf($child);
         if ($native instanceof \GtkWidget) {
             $this->widget->remove($native);
         }
@@ -44,7 +47,7 @@ class GTKFlow extends TKFlow
 
     protected function reorderChildNative(TKPrimitive $child, int $index): void
     {
-        $native = $child->native();
+        $native = $this->widgetOf($child);
         if ($native instanceof \GtkWidget) {
             $this->widget->remove($native);
             $this->widget->insert($native, $index);

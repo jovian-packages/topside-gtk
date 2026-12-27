@@ -16,11 +16,19 @@ class GTKLabel extends TKLabel
     protected function bootstrapNative(): void
     {
         $this->widget = \GtkLabel::new($this->text);
+        // GTK centres a label's text in the room it is given; Topside's reads from the leading edge unless its style says otherwise.
+        $this->widget->setXalign(0.0);
     }
 
     protected function applyText(string $text): void
     {
         $this->widget->setText($text);
+    }
+
+    protected function applyTruncated(bool $truncated): void
+    {
+        // Pango's ellipsize modes: 0 none, 3 at the end.
+        $this->widget->setEllipsize($truncated ? 3 : 0);
     }
 
     protected function applyRuns(array $runs): void

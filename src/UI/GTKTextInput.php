@@ -27,6 +27,16 @@ class GTKTextInput extends TKTextInput
 
     protected function applyValue(string $value): void { $this->widget->getBuffer()->setText($value, -1); }
     protected function applyPlaceholder(?string $placeholder): void { $this->widget->setPlaceholderText($placeholder); }
+    protected function applySecret(bool $secret): void { $this->widget->setVisibility(!$secret); }
+    protected function applyBorderless(bool $borderless): void { $this->widget->setHasFrame(!$borderless); }
+
+    protected function applySearch(bool $search): void
+    {
+        $this->widget->setIconFromIconName(\GtkEntryIconPosition::PRIMARY, $search ? 'system-search-symbolic' : null);
+        // GTK takes an icon for a button, which the keyboard can stop on; this one only says what the field is for.
+        g_object_set_property($this->widget, 'primary-icon-activatable', false);
+    }
+
     protected function applyVisible(bool $visible): void { $this->widget->setVisible($visible); }
     protected function applyEnabled(bool $enabled): void { $this->widget->setSensitive($enabled); }
     protected function destroyNative(): void { $this->widget->hide(); }
