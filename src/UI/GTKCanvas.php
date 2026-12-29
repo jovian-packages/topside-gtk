@@ -12,6 +12,7 @@ use GtkPicture;
 use GrapheneRect;
 use GdkMacosSurface;
 use GtkOrientation;
+use Jovian\UIToolkits\GTK\UI\Concerns\HearsPeople;
 use Surface\Toolkits\UI\TKCanvas;
 use Jovian\UIToolkits\GTK\Drawing\PicturePixels;
 use Surface\Drawing\PixelSurface;
@@ -44,6 +45,8 @@ use Surface\Contracts\Drawing\NativeHandleKind;
  */
 class GTKCanvas extends TKCanvas implements OutputsPixels
 {
+    use HearsPeople;
+
     protected GtkWidget $widget;
 
     /** Shows the pixels a pixel surface is handed on the picture; null for any other canvas. */
@@ -195,6 +198,8 @@ class GTKCanvas extends TKCanvas implements OutputsPixels
 
     protected function destroyNative(): void
     {
+        $this->hearNobody();
+
         if ($this->widget instanceof GtkPicture) {
             $this->pixels?->release($this->widget);
         }

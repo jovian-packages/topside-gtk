@@ -69,6 +69,22 @@ class GTKScrollView extends TKScrollView
     }
 
     protected function applySpacing(int $spacing): void { $this->content->setSpacing($spacing); }
+    /**
+     * An adjustment holds a value within the content it was last told of, so an offset past it stops short
+     * until the content has been laid out.
+     */
+    protected function applyOffset(int $x, int $y): array
+    {
+        if ($this->horizontal) {
+            $this->widget->getHadjustment()->setValue($x);
+        }
+        if ($this->vertical) {
+            $this->widget->getVadjustment()->setValue($y);
+        }
+
+        return [(int) round($this->widget->getHadjustment()->getValue()), (int) round($this->widget->getVadjustment()->getValue())];
+    }
+
     protected function applyVisible(bool $visible): void { $this->widget->setVisible($visible); }
     protected function applyEnabled(bool $enabled): void { $this->widget->setSensitive($enabled); }
     protected function attachChildNative(TKPrimitive $child): void { $this->packChild($child); }

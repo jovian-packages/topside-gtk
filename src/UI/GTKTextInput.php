@@ -2,6 +2,7 @@
 
 namespace Jovian\UIToolkits\GTK\UI;
 
+use Jovian\UIToolkits\GTK\Input\FocusFollower;
 use Surface\Toolkits\UI\TKTextInput;
 
 class GTKTextInput extends TKTextInput
@@ -20,6 +21,24 @@ class GTKTextInput extends TKTextInput
         g_signal_connect($this->widget, 'activate', function (): void {
             $this->submitted($this->widget->getBuffer()->getText());
         });
+        // Return presses the default button of a dialog the field is in, after what the field posts.
+        $this->widget->setActivatesDefault(true);
+
+        // Escape goes on to what is around the field, which a dialog closes by.
+        $keys = \GtkEventControllerKey::new();
+        $keys->setPropagationPhase(\GtkPropagationPhase::CAPTURE);
+        g_signal_connect($keys, 'key-pressed', function (\GtkEventControllerKey $from, int $keyval): bool {
+            // GDK_KEY_Escape, gdkkeysyms.h.
+            if ($keyval === 0xff1b) {
+                $this->cancelled();
+            }
+
+            return false;
+        });
+        $this->widget->addController($keys);
+
+        FocusFollower::follow($this->widget, fn (bool $hasFocus) => $this->focusChanged($hasFocus));
+
         g_signal_connect($this->widget, 'changed', function (): void {
             $this->changed($this->widget->getBuffer()->getText());
         });
@@ -39,5 +58,9 @@ class GTKTextInput extends TKTextInput
 
     protected function applyVisible(bool $visible): void { $this->widget->setVisible($visible); }
     protected function applyEnabled(bool $enabled): void { $this->widget->setSensitive($enabled); }
-    protected function destroyNative(): void { $this->widget->hide(); }
+    protected function destroyNative(): void
+    {
+        FocusFollower::forget($this->widget);
+        $this->widget->hide();
+    }
 }

@@ -28,4 +28,16 @@ return [
     |
     */
     'media' => env('GTK_MEDIA_LIBRARY', 'auto'),
+
+    /*
+    |----------------------------------------------------------------------
+    | Stylesheet
+    |----------------------------------------------------------------------
+    |
+    | A file of GTK's CSS the application's widgets are drawn with, over the
+    | theme the person has. A widget's own style in a view is over both.
+    | Null leaves every widget as the theme has it.
+    |
+    */
+    'stylesheet' => null,
 ];

@@ -25,7 +25,7 @@ sources:
 
 | Field | Value |
 |---|---|
-| Composer | `jovian/topside-gtk` **0.12.1**, alias `dev-main` → `0.12.x-dev` |
+| Composer | `jovian/topside-gtk` **0.12.2**, alias `dev-main` → `0.12.x-dev` |
 | PHP | `~8.4.27\|\|^8.5.12` |
 | Namespace | `Jovian\UIToolkits\GTK\` → `src/` |
 | Provider | `Providers\GTKServiceProvider` (`extra.venusian.providers`) |
@@ -58,6 +58,15 @@ The `venusian-surface/*` and `venusian-voyager/*` floor is 0.12.0, the line this
 | `Windowing\GTKWindowingAPI` | extends `Surface\Windowing\WindowingAPI`; windowing and main-context calls |
 | `Toolkits\GTKToolkitBridge` | extends `Surface\Toolkits\ToolkitLibraryConnectionBridge`; alias `toolkit-bridge:gtk` |
 | `Toolkits\GTKToolkitAPI` | extends `Surface\Toolkits\ToolkitAPI`; native toolkit calls separate from windowing |
+| `UI\Concerns\HearsPeople` | what a person does on a canvas's widget, through event controllers: pointer, wheel, keys, focus; its cursor and tooltip follow the area the pointer is in |
+| `Input\FocusFollower` | tells a canvas and a text input of the focus as a person thinks of it: a menu that is open does not take it |
+| `Input\EditingKeys` | the editing command a key gives, as GTK's text widgets have it |
+| `Menus\Concerns\BuildsMenus`, `Menus\GTKContextMenu` | a menu as GTK's model and its actions, shared by the bar and by a menu at a point of a widget |
+| `Menus\Accelerator`, `Menus\EditingAction` | a shortcut as GTK writes it; what a standard Edit item runs on what has the keyboard |
+| `Toolkits\GTKDialog` | a column that holds a view, in a modal window over another; Escape and its close button press the cancel button |
+| `Toolkits\GTKFileDrops` | a `GtkDropTarget` on the widget of each primitive that accepts files; GTK finds the innermost, and does not count a drag's files before they are dropped |
+| `Toolkits\GTKAppearance` | light, dark or the GNOME desktop's choice, for every window at once: GTK draws an application from one theme |
+| `Toolkits\GTKClipboard`, `Toolkits\GTKTrash` | text on the display's clipboard, reading turning GTK's loop for up to a second while the program that holds it answers; files to the trash through GIO |
 | `Toolkits\WidgetHolder`, `Toolkits\HeldSize` | a box with a `GtkCustomLayout` that stands for a widget with an aspect ratio or a most size among its parent's children, and the lengths it answers GTK with: a height for a width, inside the pass that lays the page out |
 | `UI\Concerns\HoldsChildren` | how every container has its children's widgets, each its own or its holder, and swaps one for the other in place |
 | `Providers\GTKServiceProvider` | merges and publishes the config, binds the bridges |

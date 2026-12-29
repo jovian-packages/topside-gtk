@@ -126,6 +126,8 @@ it('builds every registered GTK primitive, reads values back natively, raises ma
         $scroll = $root->scrollView('sv');
         $split = $root->splitView('split', true, 0.5);
         $split->setPosition(0.3);
+        $split->label('split-left', 'Left');
+        $split->label('split-right', 'Right');
         $tabs = $root->tabView('tabs', ['First', 'Second'], 0);
         $tabs->label('t1', 'Tab 1');
         $tabs->label('t2', 'Tab 2');
@@ -147,7 +149,7 @@ it('builds every registered GTK primitive, reads values back natively, raises ma
             ->and($spin->native()->getSpinning())->toBeTrue()
             ->and($link->native()->getUri())->toBe('https://nasa.gov')
             ->and($grid->native()->getColumnSpacing())->toBe(4)
-            ->and($flow->native()->getColumnSpacing())->toBe(4)
+            ->and($flow->spacing())->toBe(4)
             ->and($tabs->native()->getNPages())->toBe(2)
             ->and($tabs->native()->getCurrentPage())->toBe(1)
             ->and($tree->native())->toBeInstanceOf(GtkListView::class)
@@ -182,7 +184,13 @@ it('builds every registered GTK primitive, reads values back natively, raises ma
         $list->selectionModel()->setSelected(1);
         g_signal_emit_by_name($list->native(), 'activate', 1);
         $tabs->native()->setCurrentPage(0);
-        $split->native()->setPosition(140);
+        // A person moves the divider of a split view that has been laid out.
+        for ($turn = 0; $turn < 60 && $split->native()->getPosition() !== (int) round(0.3 * $split->native()->getWidth()); $turn++) {
+            $windowBridge->commit(0.02);
+        }
+        expect($split->native()->getWidth())->toBeGreaterThan(0)
+            ->and($split->native()->getPosition())->toBe((int) round(0.3 * $split->native()->getWidth()));
+        $split->native()->setPosition((int) round(0.6 * $split->native()->getWidth()));
         $window->nativeWindow()->setDefaultSize(640, 500);
         $window->nativeWindow()->present();
 

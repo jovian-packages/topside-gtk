@@ -8,7 +8,9 @@ use Surface\Media\MediaPlayerManager;
 use Surface\Contracts\Media\PlaysMedia;
 use Surface\Toolkits\ToolkitLibraryConnectionBridge;
 use Surface\Contracts\Toolkits\Menus\NativeMenuBar;
+use Surface\Contracts\Toolkits\UI\TKRadioGroup;
 use Surface\Contracts\Toolkits\UI\TKRow;
+use Surface\Contracts\Toolkits\UI\TKScrollBar;
 use Surface\Contracts\Toolkits\UI\TKFlow;
 use Surface\Contracts\Toolkits\UI\TKGrid;
 use Surface\Contracts\Toolkits\UI\TKLink;
@@ -44,7 +46,9 @@ use Surface\Contracts\Toolkits\UI\TKCollectionView;
 use Surface\Contracts\Toolkits\UI\TKSegmentedControl;
 use Surface\Contracts\Windowing\MixedFunctionWindow;
 use Jovian\UIToolkits\GTK\Menus\GTKMenuBar;
+use Jovian\UIToolkits\GTK\UI\GTKRadioGroup;
 use Jovian\UIToolkits\GTK\UI\GTKRow;
+use Jovian\UIToolkits\GTK\UI\GTKScrollBar;
 use Jovian\UIToolkits\GTK\UI\GTKFlow;
 use Jovian\UIToolkits\GTK\UI\GTKGrid;
 use Jovian\UIToolkits\GTK\UI\GTKLink;
@@ -149,7 +153,7 @@ class GTKToolkitBridge extends ToolkitLibraryConnectionBridge
 
     protected function wireAPILibrary(): void
     {
-        $this->api = new GTKToolkitAPI();
+        $this->api = new GTKToolkitAPI($this->app['config']['ui-toolkits.libraries.gtk.stylesheet']);
     }
 
     protected function registerPrimitives(): void
@@ -161,6 +165,8 @@ class GTKToolkitBridge extends ToolkitLibraryConnectionBridge
             ->registerPrimitive(TKTextInput::class, GTKTextInput::class)
             ->registerPrimitive(TKTextArea::class, GTKTextArea::class)
             ->registerPrimitive(TKCheckbox::class, GTKCheckbox::class)
+            ->registerPrimitive(TKRadioGroup::class, GTKRadioGroup::class)
+            ->registerPrimitive(TKScrollBar::class, GTKScrollBar::class)
             ->registerPrimitive(TKToggle::class, GTKToggle::class)
             ->registerPrimitive(TKToggleButton::class, GTKToggleButton::class)
             ->registerPrimitive(TKSegmentedControl::class, GTKSegmentedControl::class)

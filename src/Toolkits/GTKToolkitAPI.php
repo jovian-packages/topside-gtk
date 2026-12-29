@@ -4,12 +4,18 @@ namespace Jovian\UIToolkits\GTK\Toolkits;
 
 use Closure;
 use WeakMap;
+use GError;
+use GFile;
+use GListModel;
+use GListStore;
 use GdkDisplay;
+use GSettings;
+use GSettingsSchemaSource;
 use GtkAboutDialog;
-use GtkAlertDialog;
 use GtkAlign;
 use GtkCssProvider;
 use GtkFileDialog;
+use GtkFileFilter;
 use GtkGestureClick;
 use GtkJustification;
 use GtkLabel;
@@ -17,13 +23,22 @@ use GtkOverflow;
 use GtkUriLauncher;
 use GtkWidget;
 use GtkWindow;
+use IntlDatePatternGenerator;
+use Jovian\UIToolkits\GTK\Menus\GTKContextMenu;
 use Jovian\UIToolkits\GTK\UI\GTKButton;
 use Jovian\UIToolkits\GTK\UI\GTKOverlay;
 use Jovian\UIToolkits\GTK\Windowing\GTKWindowFrame;
+use Surface\Toolkits\Menus\Menu;
 use Surface\Toolkits\ToolkitAPI;
+use Surface\Contracts\Toolkits\Clipboard;
+use Surface\Contracts\Toolkits\Trash;
 use Surface\Contracts\Toolkits\Dialogs\Alert;
+use Surface\Contracts\Toolkits\Dialogs\NativeDialog;
+use Surface\Contracts\Toolkits\Dialogs\OpenKind;
+use Surface\Contracts\Toolkits\Dialogs\OpenRequest;
 use Surface\Contracts\Toolkits\Dialogs\SaveRequest;
 use Surface\Contracts\Toolkits\UI\Align;
+use Surface\Contracts\Toolkits\UI\ButtonRole;
 use Surface\Contracts\Toolkits\UI\Cursor;
 use Surface\Contracts\Toolkits\UI\Fill;
 use Surface\Contracts\Toolkits\UI\FontWeight;
@@ -32,16 +47,21 @@ use Surface\Contracts\Toolkits\UI\TextAlign;
 use Surface\Contracts\Toolkits\UI\TKColumn;
 use Surface\Contracts\Toolkits\UI\TKRow;
 use Surface\Contracts\Toolkits\UI\TKSpacer;
+use Surface\Contracts\Toolkits\UI\TKScrollBar;
 use Surface\Contracts\Toolkits\UI\TKScrollView;
 use Surface\Contracts\Toolkits\UI\TKPrimitive;
 use Surface\Contracts\Toolkits\UI\TKPrimitiveGroup;
 use Surface\Contracts\Toolkits\UI\TKTransition;
 use Surface\Contracts\Toolkits\UI\Transition;
+use Surface\Contracts\Windowing\Appearance;
 use Surface\Contracts\Windowing\MixedFunctionWindow;
 
 class GTKToolkitAPI extends ToolkitAPI
 {
     protected ?GtkCssProvider $cssProvider = null;
+
+    /** What the application's own stylesheet says, once it has been read. */
+    protected ?string $appCss = null;
 
     /** @var array<string, string> the name of a class or of keyframes => its CSS rule */
     protected array $cssRules = [];
@@ -58,9 +78,24 @@ class GTKToolkitAPI extends ToolkitAPI
     /** @var WeakMap<TKPrimitive, WidgetHolder> what holds each widget to a shape or a most size */
     protected WeakMap $holders;
 
-    public function __construct()
-    {
+    protected ?GTKContextMenu $contextMenu = null;
+
+    protected readonly GTKFileDrops $fileDrops;
+
+    protected readonly GTKAppearance $appearance;
+
+    /** @var array<string, Closure(): void> what stops hearing each window's appearance change, by its name */
+    protected array $appearanceWatches = [];
+
+    /**
+     * @param string|null $stylesheet a file of GTK's CSS for the application's widgets, over the theme
+     */
+    public function __construct(
+        protected readonly ?string $stylesheet = null,
+    ) {
         $this->holders = new WeakMap();
+        $this->fileDrops = new GTKFileDrops();
+        $this->appearance = new GTKAppearance();
     }
 
     public function mountRootContent(MixedFunctionWindow $window, TKColumn $content): void
@@ -69,6 +104,10 @@ class GTKToolkitAPI extends ToolkitAPI
         $nativeWidget = $content->native();
 
         if ($nativeWindow instanceof GtkWindow && $nativeWidget instanceof GtkWidget) {
+            if (is_null($this->cssProvider)) {
+                $this->reloadCss();
+            }
+
             GTKWindowFrame::of($nativeWindow)->showContent($nativeWidget);
         }
     }
@@ -166,7 +205,7 @@ class GTKToolkitAPI extends ToolkitAPI
         }
 
         if ($style->cursor !== $before->cursor && !is_null($style->cursor)) {
-            $widget->setCursorFromName($style->cursor === Cursor::POINTER ? 'pointer' : null);
+            $widget->setCursorFromName(self::cursorName($style->cursor));
         }
 
         $this->applyCssStyle($primitive->uuid(), $widget, $style);
@@ -270,6 +309,116 @@ class GTKToolkitAPI extends ToolkitAPI
         $this->clickWatchers[$uuid] = $gesture;
     }
 
+    public function watchFileDrops(TKPrimitive $primitive, bool $watching): void
+    {
+        $widget = $primitive->native();
+
+        if ($widget instanceof GtkWidget) {
+            $watching ? $this->fileDrops->accept($primitive, $widget) : $this->fileDrops->forget($primitive, $widget);
+        }
+    }
+
+    /**
+     * GTK draws every window of an application from one theme, so all of them have the appearance the last
+     * one was given.
+     */
+    public function applyAppearance(MixedFunctionWindow $window, Appearance $appearance): bool
+    {
+        return $this->appearance->apply($appearance);
+    }
+
+    public function shownAppearance(MixedFunctionWindow $window): ?Appearance
+    {
+        return $this->appearance->shown();
+    }
+
+    public function watchAppearance(MixedFunctionWindow $window, ?Closure $changed): void
+    {
+        $stop = $this->appearanceWatches[$window->name()] ?? null;
+        unset($this->appearanceWatches[$window->name()]);
+
+        if (!is_null($stop)) {
+            $stop();
+        }
+
+        if (!is_null($changed)) {
+            $this->appearanceWatches[$window->name()] = $this->appearance->watch($changed);
+        }
+    }
+
+    public function bringForward(MixedFunctionWindow $window): bool
+    {
+        $nativeWindow = $window->nativeWindow();
+
+        if (!$nativeWindow instanceof GtkWindow) {
+            return false;
+        }
+
+        $nativeWindow->present();
+
+        return true;
+    }
+
+    public function clipboard(): ?Clipboard
+    {
+        return GTKClipboard::ofDisplay();
+    }
+
+    public function trash(): ?Trash
+    {
+        return new GTKTrash();
+    }
+
+    /**
+     * The order of the locale the system writes times in, with the clock the desktop is set to where it keeps
+     * one of its own. Told by ext-intl, and null without it.
+     */
+    public function datePattern(string $fields): ?string
+    {
+        if (!class_exists(IntlDatePatternGenerator::class)) {
+            return null;
+        }
+
+        $locale = array_find(
+            [getenv('LC_ALL'), getenv('LC_TIME'), getenv('LANG')],
+            static fn (string|false $named): bool => is_string($named) && !in_array($named, ['', 'C', 'POSIX', 'C.UTF-8'], true),
+        ) ?? 'en_US';
+
+        $clock = $this->desktopClock();
+
+        return new IntlDatePatternGenerator(explode('.', $locale)[0])
+            ->getBestPattern(is_null($clock) ? $fields : str_replace('j', $clock, $fields)) ?: null;
+    }
+
+    /**
+     * The hour's letter for the 12- or 24-hour clock the desktop shows, or null for one that does not say.
+     */
+    private function desktopClock(): ?string
+    {
+        $name = 'org.gnome.desktop.interface';
+
+        if (!GSettingsSchemaSource::getDefault()?->lookup($name, true)?->hasKey('clock-format')) {
+            return null;
+        }
+
+        return GSettings::new($name)->getString('clock-format') === '12h' ? 'h' : 'H';
+    }
+
+    /**
+     * GTK's name for a cursor, which is CSS's; null for the one a widget has by itself.
+     */
+    public static function cursorName(?Cursor $cursor): ?string
+    {
+        return match ($cursor) {
+            null, Cursor::DEFAULT => null,
+            Cursor::POINTER => 'pointer',
+            Cursor::TEXT => 'text',
+            Cursor::RESIZE_HORIZONTAL => 'ew-resize',
+            Cursor::RESIZE_VERTICAL => 'ns-resize',
+            Cursor::NOT_ALLOWED => 'not-allowed',
+        };
+    }
+
     public function openLink(string $url): bool
     {
         $launcher = GtkUriLauncher::new($url);
@@ -294,6 +443,9 @@ class GTKToolkitAPI extends ToolkitAPI
         if (!is_null($request->title)) {
             $dialog->setTitle($request->title);
         }
+        if (!is_null($request->folder)) {
+            $dialog->setInitialFolder(GFile::newForPath($request->folder));
+        }
 
         $dialog->save($nativeWindow, null, static function ($source, $result) use ($dialog, $answered): void {
             try {
@@ -305,6 +457,98 @@ class GTKToolkitAPI extends ToolkitAPI
         });
     }
 
+    /**
+     * GTK's dialog picks files or picks folders, never either.
+     */
+    public function canOpen(OpenRequest $request): bool
+    {
+        return $request->choose === OpenKind::FILES || ($request->choose === OpenKind::FOLDERS && !$request->several);
+    }
+
+    public function showOpenDialog(MixedFunctionWindow $window, OpenRequest $request, Closure $answered): void
+    {
+        $nativeWindow = $window->nativeWindow();
+
+        if (!$nativeWindow instanceof GtkWindow) {
+            $answered(null);
+
+            return;
+        }
+
+        $dialog = $this->openDialog($request);
+        $read = match (true) {
+            $request->choose === OpenKind::FOLDERS => static fn ($result): ?string => $dialog->selectFolderFinish($result)->getPath(),
+            $request->several => fn ($result): array => $this->paths($dialog->openMultipleFinish($result)),
+            default => static fn ($result): ?string => $dialog->openFinish($result)->getPath(),
+        };
+        $finish = static function ($source, $result) use ($read, $answered): void {
+            try {
+                $picked = $read($result);
+            } catch (GError) {
+                // Dismissed.
+                $picked = null;
+            }
+
+            $answered($picked === [] ? null : $picked);
+        };
+
+        match (true) {
+            $request->choose === OpenKind::FOLDERS => $dialog->selectFolder($nativeWindow, null, $finish),
+            $request->several => $dialog->openMultiple($nativeWindow, null, $finish),
+            default => $dialog->open($nativeWindow, null, $finish),
+        };
+    }
+
+    /**
+     * The dialog for a request, before it is shown.
+     */
+    protected function openDialog(OpenRequest $request): GtkFileDialog
+    {
+        $dialog = GtkFileDialog::new();
+
+        if (!is_null($request->title)) {
+            $dialog->setTitle($request->title);
+        }
+
+        if (!is_null($request->folder)) {
+            $dialog->setInitialFolder(GFile::newForPath($request->folder));
+        }
+
+        if ($request->extensions !== [] && $request->choose === OpenKind::FILES) {
+            $filter = GtkFileFilter::new();
+            $filter->setName(implode(', ', array_map(static fn (string $extension): string => "*.{$extension}", $request->extensions)));
+
+            foreach ($request->extensions as $extension) {
+                $filter->addPattern("*.{$extension}");
+            }
+
+            $filters = GListStore::new('GtkFileFilter');
+            $filters->append($filter);
+            $dialog->setFilters($filters);
+        }
+
+        return $dialog;
+    }
+
+    /**
+     * @return list<string>
+     */
+    private function paths(GListModel $files): array
+    {
+        $paths = [];
+
+        for ($index = 0; $index < $files->getNItems(); $index++) {
+            $file = $files->getItem($index);
+            $path = $file instanceof GFile ? $file->getPath() : null;
+
+            if (!is_null($path)) {
+                $paths[] = $path;
+            }
+        }
+
+        return $paths;
+    }
+
     public function showAlertDialog(MixedFunctionWindow $window, Alert $alert, Closure $answered): void
     {
         $nativeWindow = $window->nativeWindow();
@@ -314,7 +558,7 @@ class GTKToolkitAPI extends ToolkitAPI
             return;
         }
 
-        $dialog = GtkAlertDialog::new($alert->message);
+        $dialog = g_object_new_with_properties('GtkAlertDialog', ['message'], [$alert->message]);
         $dialog->setDetail($alert->detail);
         $dialog->setButtons($alert->buttons);
         $dialog->setDefaultButton($alert->default);
@@ -329,6 +573,70 @@ class GTKToolkitAPI extends ToolkitAPI
                 $answered($alert->cancel >= 0 ? $alert->cancel : $alert->default);
             }
         });
+    }
+
+    public function makeDialog(MixedFunctionWindow $window, TKColumn $content): ?NativeDialog
+    {
+        $over = $window->nativeWindow();
+        $widget = $content->native();
+
+        return $over instanceof GtkWindow && $widget instanceof GtkWidget
+            ? new GTKDialog($over, $content, $widget, $this->pressButton(...))
+            : null;
+    }
+
+    /**
+     * Presses the first button shown and enabled in a primitive whose role is asked for.
+     *
+     * @param Closure(ButtonRole): bool $wanted
+     * @return bool whether there was one
+     */
+    public function pressButton(TKPrimitive $in, Closure $wanted): bool
+    {
+        if (!$in->isVisible() || !$in->isEnabled()) {
+            return false;
+        }
+
+        if ($in instanceof GTKButton && $wanted($in->role())) {
+            // Activating it would show it pressed for a while first, and the dialog may be gone by then.
+            g_signal_emit_by_name($in->native(), 'clicked');
+
+            return true;
+        }
+
+        return $in instanceof TKPrimitiveGroup && array_any($in->children(), fn (TKPrimitive $child): bool => $this->pressButton($child, $wanted));
+    }
+
+    public function showContextMenu(TKPrimitive $on, Menu $menu, float $x, float $y, Closure $answered): bool
+    {
+        $widget = $on->native();
+
+        if (!$widget instanceof GtkWidget || is_null($widget->getRoot())) {
+            return false;
+        }
+
+        $this->contextMenu = $opening = new GTKContextMenu($menu, $widget, $x, $y, function (?string $id, ?string $option) use (&$opening, $answered): void {
+            if ($this->contextMenu === $opening) {
+                $this->contextMenu = null;
+            }
+
+            $answered($id, $option);
+        });
+        $opening->open();
+
+        return true;
+    }
+
+    public function closeContextMenu(): void
+    {
+        $this->contextMenu?->cancel();
+        $this->contextMenu = null;
+    }
+
+    /** The menu that is open. */
+    public function contextMenu(): ?GTKContextMenu
+    {
+        return $this->contextMenu;
     }
 
     public function showAboutPanel(MixedFunctionWindow $window, string $name, string $version): void
@@ -413,7 +721,7 @@ class GTKToolkitAPI extends ToolkitAPI
                 gtk_style_context_add_provider_for_display($display, $this->cssProvider, GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
             }
         }
-        $this->cssProvider->loadFromString(implode("\n", $this->cssRules));
+        $this->cssProvider->loadFromString(implode("\n", [$this->appCss ??= (string) (is_null($this->stylesheet) ? '' : file_get_contents($this->stylesheet)), ...$this->cssRules]));
     }
 
     /**
@@ -506,7 +814,8 @@ class GTKToolkitAPI extends ToolkitAPI
             $vertical === Align::FILL, $tall && (is_null($vertical) || $vertical === Align::START) => GtkAlign::FILL,
             !is_null($vertical) => $this->gtkAlign($vertical),
             // In a row a control sits at the middle of the line; a box is stretched, so boxes side by side start level.
-            default => $along && !$primitive instanceof TKPrimitiveGroup ? GtkAlign::CENTER : GtkAlign::FILL,
+            // A scroll bar has a length only from what it lies beside.
+            default => $along && !$primitive instanceof TKPrimitiveGroup && !$primitive instanceof TKScrollBar ? GtkAlign::CENTER : GtkAlign::FILL,
         };
 
         if ($halign === GtkAlign::FILL && !$along && ((($style->maxSize?->width ?? 0) > 0 && !$wide) || ($shaped && $tall))) {

@@ -3,19 +3,22 @@
 namespace Jovian\UIToolkits\GTK\Menus;
 
 use Closure;
+use GtkCallbackAction;
+use GtkPropagationPhase;
+use GtkShortcut;
+use GtkShortcutController;
+use GtkShortcutTrigger;
+use GtkWidget;
+use Jovian\UIToolkits\GTK\Menus\Concerns\BuildsMenus;
 use GMenu;
-use GMenuItem;
 use GSimpleAction;
 use GtkPopoverMenuBar;
 use GtkWindow;
 use GtkApplication;
 use Jovian\UIToolkits\GTK\Windowing\GTKWindowFrame;
 use Jovian\UIToolkits\GTK\Windowing\GTKWindowingAPI;
-use Surface\Toolkits\Menus\Item;
 use Surface\Toolkits\Menus\About;
 use Surface\Toolkits\Menus\Menu;
-use Surface\Toolkits\Menus\Choice;
-use Surface\Toolkits\Menus\Toggle;
 use Surface\Toolkits\Menus\Separator;
 use Surface\Toolkits\Menus\StandardItem;
 use Surface\Contracts\Toolkits\Menus\MenuNode;
@@ -25,12 +28,20 @@ use Surface\Contracts\Toolkits\Menus\MenuDefinition;
 
 class GTKMenuBar implements NativeMenuBar
 {
+    use BuildsMenus;
+
     protected GMenu $model;
 
     protected ?GtkPopoverMenuBar $widget = null;
 
-    /** @var array<string, GSimpleAction> */
-    protected array $actions = [];
+    /** The bar is in its window. */
+    protected bool $isShown = false;
+
+    /** @var list<mixed>|null what the items in the model are; null before there are any */
+    protected ?array $shape = null;
+
+    /** Hears the keys of the items' shortcuts. */
+    protected ?GtkShortcutController $keys = null;
 
     /** @var array<string, Closure> what GTK's own About, Settings and Quit run, by action name */
     protected array $applicationHandlers = [];
@@ -70,9 +81,11 @@ class GTKMenuBar implements NativeMenuBar
             return;
         }
 
-        $this->model->removeAll();
-        $this->actions = [];
+        $this->handlers = [];
+        $this->shortcuts = [];
         $this->applicationHandlers = [];
+        /** @var list<array{string, GMenu}> $built */
+        $built = [];
 
         $application = null;
         $first = null;
@@ -92,7 +105,7 @@ class GTKMenuBar implements NativeMenuBar
 
             $submenu = GMenu::new();
             $this->populateMenu($submenu, $menu->items, $menu->enabled, $mac, $onActivate);
-            $this->model->appendSubmenu($menu->title, $submenu);
+            $built[] = [$menu->title, $submenu];
             $first ??= $submenu;
         }
 
@@ -104,10 +117,52 @@ class GTKMenuBar implements NativeMenuBar
                 // menu, or in a menu of the application's own when the bar has no other.
                 if (is_null($first)) {
                     $first = GMenu::new();
-                    $this->model->appendSubmenu($application->title, $first);
+                    $built[] = [$application->title, $first];
                 }
 
                 $this->populateMenu($first, $kept, $application->enabled, $mac, $onActivate);
+            }
+        }
+
+        // Putting the items in again closes a menu that is open, so it is done only when they are others. What is
+        // enabled or on is said by their actions, which are the ones the open menu has.
+        $shape = $this->shapeOf($bar->menus(), $mac);
+
+        if ($shape !== $this->shape) {
+            $this->shape = $shape;
+            $this->actions = array_intersect_key($this->actions, $this->handlers);
+            $this->fill($built);
+            $this->bindActions();
+        }
+    }
+
+    /**
+     * Shows these menus in place of the ones before.
+     *
+     * A bar in a window is replaced whole. GTK's keeps the item the pointer was last on after that item has been
+     * taken from its model, and looks at it when the pointer comes back, which ends the program (GTK 4.14.5).
+     *
+     * @param list<array{string, GMenu}> $menus
+     */
+    private function fill(array $menus): void
+    {
+        $before = $this->widget;
+
+        if (is_null($before)) {
+            $this->model->removeAll();
+        } else {
+            $this->model = GMenu::new();
+        }
+
+        foreach ($menus as [$title, $submenu]) {
+            $this->model->appendSubmenu($title, $submenu);
+        }
+
+        if (!is_null($before)) {
+            $this->widget = GtkPopoverMenuBar::newFromModel($this->model);
+
+            if ($this->isShown) {
+                $this->show();
             }
         }
     }
@@ -196,6 +251,7 @@ class GTKMenuBar implements NativeMenuBar
             }
         } elseif (!is_null($this->window) && !is_null($this->widget)) {
             GTKWindowFrame::of($this->window)->showMenuBar($this->widget);
+            $this->isShown = true;
         }
     }
 
@@ -211,9 +267,10 @@ class GTKMenuBar implements NativeMenuBar
             GTKWindowFrame::of($this->window)->removeMenuBar($this->widget);
         }
 
-        $this->model->removeAll();
-        $this->actions = [];
+        $this->unbindKeys();
         $this->widget = null;
+        $this->model->removeAll();
+        [$this->actions, $this->handlers, $this->shortcuts, $this->shape] = [[], [], [], null];
     }
 
     public function supports(StandardKind $kind): bool
@@ -221,96 +278,65 @@ class GTKMenuBar implements NativeMenuBar
         return !$kind->isMacOnly() || $this->mac;
     }
 
+    protected function prefix(): string
+    {
+        return 'win';
+    }
+
+    protected function focusedWidget(): ?GtkWidget
+    {
+        return $this->window?->getFocus();
+    }
+
     /**
-     * @param list<MenuNode> $nodes
+     * Gives the window the items' actions, and the keys that run them. The keys are the window's before they
+     * are a widget's, as a menu's are, but for one that means something in a text field while the person is
+     * in one.
      */
-    protected function populateMenu(
-        GMenu $target,
-        array $nodes,
-        bool $ancestorsEnabled,
-        bool $mac,
-        Closure $onActivate,
-    ): void {
-        $section = GMenu::new();
-        $hasSectionItems = false;
-
-        foreach ($nodes as $node) {
-            if (!$node->shownOn($mac)) {
-                continue;
-            }
-
-            if ($node instanceof Separator) {
-                if ($hasSectionItems) {
-                    $target->appendSection(null, $section);
-                    $section = GMenu::new();
-                    $hasSectionItems = false;
-                }
-
-                continue;
-            }
-
-            if ($node instanceof Menu) {
-                $submenu = GMenu::new();
-                $this->populateMenu($submenu, $node->items, $ancestorsEnabled && $node->enabled, $mac, $onActivate);
-                $section->appendSubmenu($node->title, $submenu);
-                $hasSectionItems = true;
-
-                continue;
-            }
-
-            if ($node instanceof Item || $node instanceof Toggle || $node instanceof StandardItem || $node instanceof About) {
-                $actionName = $this->actionName($node->id);
-                $detailed = "win.{$actionName}";
-                $item = GMenuItem::new((string) $node->label, $detailed);
-                $section->appendItem($item);
-                $hasSectionItems = true;
-
-                $this->registerAction($actionName, $ancestorsEnabled && $node->enabled, static fn() => $onActivate($node->id, null));
-
-                continue;
-            }
-
-            if ($node instanceof Choice) {
-                $enabled = $ancestorsEnabled && $node->enabled;
-                foreach ($node->options as $optionValue => $optionLabel) {
-                    $value = (string) $optionValue;
-                    $actionName = $this->actionName("{$node->id}.{$value}");
-                    $detailed = "win.{$actionName}";
-                    $item = GMenuItem::new($optionLabel, $detailed);
-                    $section->appendItem($item);
-                    $hasSectionItems = true;
-
-                    $this->registerAction($actionName, $enabled, static fn() => $onActivate($node->id, $value));
-                }
-            }
+    protected function bindActions(): void
+    {
+        if (is_null($this->window)) {
+            return;
         }
 
-        if ($hasSectionItems) {
-            $target->appendSection(null, $section);
+        $this->window->insertActionGroup($this->prefix(), $this->actionGroup());
+        $this->unbindKeys();
+
+        $this->keys = GtkShortcutController::new();
+        $this->keys->setPropagationPhase(GtkPropagationPhase::CAPTURE);
+
+        foreach ($this->shortcuts as $name => $shortcut) {
+            $this->keys->addShortcut(GtkShortcut::new(
+                GtkShortcutTrigger::parseString(Accelerator::of($shortcut)),
+                GtkCallbackAction::new(function () use ($name, $shortcut): bool {
+                    $action = $this->actions[$name] ?? null;
+
+                    if (is_null($action) || !$action->getEnabled() || (Accelerator::isPlain($shortcut) && $this->isTyping())) {
+                        return false;
+                    }
+
+                    $action->activate(null);
+
+                    return true;
+                }),
+            ));
+        }
+
+        $this->window->addController($this->keys);
+    }
+
+    protected function unbindKeys(): void
+    {
+        if (!is_null($this->keys)) {
+            $this->window?->removeController($this->keys);
+            $this->keys = null;
         }
     }
 
-    protected function registerAction(string $name, bool $enabled, Closure $handler): void
+    private function isTyping(): bool
     {
-        $action = GSimpleAction::new($name, null);
-        $action->setEnabled($enabled);
-        g_signal_connect($action, 'activate', static function () use ($handler): void {
-            $handler();
-        });
+        $focused = $this->focusedWidget();
 
-        $this->actions[$name] = $action;
-
-        if (!is_null($this->window)) {
-            $group = \GSimpleActionGroup::new();
-            foreach ($this->actions as $registered) {
-                $group->addAction($registered);
-            }
-            $this->window->insertActionGroup('win', $group);
-        }
-    }
-
-    protected function actionName(string $id): string
-    {
-        return 'm-'.preg_replace('/[^A-Za-z0-9.-]/', '-', $id);
+        return !is_null($focused) && in_array($focused->typeName(), ['GtkText', 'GtkTextView'], true);
     }
 }

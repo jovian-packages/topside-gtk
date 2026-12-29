@@ -2,11 +2,13 @@
 
 namespace Jovian\UIToolkits\GTK\UI;
 
+use GtkWindow;
 use GtkBox;
 use GtkAlign;
 use GtkImage;
 use GtkLabel;
 use GtkOrientation;
+use Surface\Contracts\Toolkits\UI\ButtonRole;
 use Surface\Toolkits\UI\TKButton;
 use Surface\Contracts\Toolkits\UI\ButtonStyle;
 use Surface\Contracts\Toolkits\UI\IconPosition;
@@ -57,6 +59,10 @@ class GTKButton extends TKButton
         $this->content->append($this->text);
         $this->widget->setChild($this->content);
 
+        g_signal_connect($this->widget, 'notify::root', function (): void {
+            $this->beDefault();
+        });
+
         g_signal_connect($this->widget, 'clicked', function (): void {
             $this->clicked();
         });
@@ -101,11 +107,40 @@ class GTKButton extends TKButton
             }
             $this->image->setPixelSize(16);
 
+            // GTK_ORIENTATION_VERTICAL is 1.
+            g_object_set_property($this->content, 'orientation', $position === IconPosition::ABOVE ? 1 : 0);
+            $this->content->setSpacing($position === IconPosition::ABOVE ? 2 : 6);
+
             if ($position === IconPosition::TRAILING) {
                 $this->content->append($this->image);
             } else {
                 $this->content->prepend($this->image);
             }
+        }
+    }
+
+    /**
+     * Return presses the default button of a window, wherever the keyboard is in it; the window is told of it
+     * once the button is in one. Escape is heard by the dialog the button is in.
+     */
+    protected function applyRole(ButtonRole $role): void
+    {
+        $role->isDefault() ? $this->widget->addCssClass('suggested-action') : $this->widget->removeCssClass('suggested-action');
+        $this->beDefault();
+    }
+
+    private function beDefault(): void
+    {
+        $window = $this->widget->getRoot();
+
+        if (!$window instanceof GtkWindow) {
+            return;
+        }
+
+        if ($this->role->isDefault()) {
+            $window->setDefaultWidget($this->widget);
+        } elseif ($window->getDefaultWidget() === $this->widget) {
+            $window->setDefaultWidget(null);
         }
     }
 

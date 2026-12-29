@@ -12,20 +12,48 @@ class GTKSplitView extends TKSplitView
 
     protected \GtkPaned $widget;
 
+    /** How long the view was when the divider was last put in its place. */
+    private int $laidOutFor = 0;
+
     public function native(): \GtkPaned { return $this->widget; }
 
     protected function bootstrapNative(): void
     {
         $this->widget = \GtkPaned::new($this->horizontal ? \GtkOrientation::HORIZONTAL : \GtkOrientation::VERTICAL);
         g_signal_connect($this->widget, 'notify::position', function (): void {
-            $pos = $this->widget->getPosition();
-            $this->moved(max(0.0, min(1.0, $pos / 400.0)));
+            // GTK moves the divider by itself as the view gets another size, which no person did.
+            if ($this->extent() === $this->laidOutFor && $this->laidOutFor > 0) {
+                $this->moved($this->widget->getPosition() / $this->laidOutFor);
+            }
+        });
+        // Told as the view is laid out, which is no time to lay it out again.
+        g_signal_connect($this->widget, 'notify::max-position', function (): void {
+            g_idle_add(function (): bool {
+                if ($this->extent() !== $this->laidOutFor) {
+                    $this->quietly(fn () => $this->applyPosition($this->position));
+                }
+
+                return G_SOURCE_REMOVE;
+            });
         });
     }
 
     protected function applyPosition(float $fraction): void
     {
-        $this->widget->setPosition((int) round($fraction * 400));
+        $this->laidOutFor = $this->extent();
+
+        // With no size yet there is nothing to take a part of: it is done once there is one.
+        if ($this->laidOutFor > 0) {
+            $this->widget->setPosition((int) round($fraction * $this->laidOutFor));
+        }
+    }
+
+    /**
+     * How long the view is the way it is split, in points.
+     */
+    private function extent(): int
+    {
+        return $this->horizontal ? $this->widget->getWidth() : $this->widget->getHeight();
     }
 
     protected function applyVisible(bool $visible): void { $this->widget->setVisible($visible); }
