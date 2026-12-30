@@ -134,6 +134,8 @@ class GTKWindow extends Window implements MixedFunctionWindow, OutputsPixels
         if($this->window)
         {
             $this->runBeforeClose();
+            // A painter prepared on the window lets it go before GTK destroys the window under it.
+            $this->waitForPainters();
             $this->releasePicture();
 
             if($this->api()->closeWindow($this->window))
