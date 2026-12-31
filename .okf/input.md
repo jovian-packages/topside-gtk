@@ -14,7 +14,7 @@ sources:
     resource: src/Windowing/GTKWindow.php
     title: GTKWindow
   - id: test
-    resource: tests/Feature/GTKInputTest.php
+    resource: tests/Desktop/GTKInputTest.php
     title: GTKInputTest
 ---
 

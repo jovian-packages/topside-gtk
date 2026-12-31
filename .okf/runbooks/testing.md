@@ -33,10 +33,10 @@ done
 
 # Window checks
 
-Get Angel's go-ahead before opening windows on the Mac. Run each file once, individually. Three unit files and five feature files open windows.
+Get Angel's go-ahead before opening windows on the Mac. Run each file once, individually. CI runs the unit and feature ones, not `tests/Desktop`.
 
 ```bash
-for file in tests/Unit/GTKCommitTest.php tests/Unit/GTKWindowTest.php tests/Unit/GTKWindowOpenTest.php tests/Feature/*Test.php; do
+for file in tests/Unit/GTKCommitTest.php tests/Unit/GTKWindowTest.php tests/Unit/GTKWindowOpenTest.php tests/Feature/*Test.php tests/Desktop/*Test.php; do
     php -d memory_limit=128M vendor/bin/pest --ci --fail-on-skipped "$file" || break
 done
 ```
